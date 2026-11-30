@@ -27,7 +27,7 @@ class ModelProposalTests(unittest.TestCase):
             p.create([{'name':'x.csv','content':'id\nO1\n'}],example()[1],generator=ModelProposalGenerator(transport,'scripted-test'))
         self.assertEqual(transport.call_count,1)
 
-    def test_raw_column_proposal_requires_human_meaning_and_survives_restore(self):
+    def test_raw_column_proposal_allows_blank_meaning_and_survives_restore(self):
         from apps.factory_lab.workspace_lookup import row_catalog, execute_rows
         calls=[]
         def transport(messages):
@@ -47,8 +47,9 @@ class ModelProposalTests(unittest.TestCase):
         restored=p.restore_draft(draft)
         self.assertEqual(restored['saved_suggestions'],draft['saved_suggestions'])
         key='map:custom.csv:merchant_ref'
-        with self.assertRaises(ValueError):
-            p.change(restored,key,'approved',p.SOURCE_ONLY,'','')
+        blank=p.change(restored,key,'approved',p.SOURCE_ONLY,'','')
+        blank=p.restore_draft(blank)
+        self.assertEqual(next(e for e in blank['entries'] if e['id']==key)['interpretation'],'')
         for column,meaning in [('merchant_ref','Merchant reference; repeats per row'),
                                ('processing_label','Internal queue label, not shipment status')]:
             restored=p.change(restored,'map:custom.csv:'+column,'approved',p.SOURCE_ONLY,'',meaning)

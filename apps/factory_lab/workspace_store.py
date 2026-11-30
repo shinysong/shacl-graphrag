@@ -249,7 +249,7 @@ class WorkspaceStore:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT id,kind,state FROM operations WHERE workspace=? AND request_key=?',(key,request_key)).fetchone()
             if row is None:raise ValueError('Request is not recorded yet; wait for progress')
-            if row['kind'] not in ('question','model_suggestions','local_reasoning','database_reasoning_execute','database_query_execute'):
+            if row['kind'] not in ('question','model_suggestions','native_meaning_application','native_question_reasoning','local_reasoning','database_reasoning_execute','database_query_execute'):
                 raise ValueError('This operation does not support cooperative cancellation')
             if row['state']=='running':
                 db.execute('INSERT OR IGNORE INTO operation_cancellations VALUES(?,?)',(row['id'],now()))
@@ -312,7 +312,7 @@ class WorkspaceStore:
             changed=db.execute("UPDATE operations SET result=?,updated=? WHERE id=? AND state='running'",(content,now(),oid))
             if not changed.rowcount:raise ValueError('Operation missing or already terminal')
 
-    def finish(self, oid, state, result=None, error=None):
+    def finish(self, oid, state, result=None, error=None, *, expected_workspace=None):
         if state not in ('completed','failed','cancelled'):
             raise ValueError('Invalid terminal operation state')
         if error is not None and (not isinstance(error,str) or len(error)>1000):
@@ -322,10 +322,24 @@ class WorkspaceStore:
             db.execute('BEGIN IMMEDIATE')
             previous=db.execute("SELECT result,kind FROM operations WHERE id=? AND state='running'",(oid,)).fetchone()
             if previous is None:raise ValueError('Operation missing or already terminal')
+            if expected_workspace is not None:
+                if (not isinstance(expected_workspace, tuple) or len(expected_workspace) != 3
+                        or not isinstance(expected_workspace[0], str)
+                        or type(expected_workspace[1]) is not int
+                        or not isinstance(expected_workspace[2], str)):
+                    raise ValueError('Exact workspace/version/digest publication binding required')
+                current = db.execute('''SELECT w.id,w.revision,r.digest FROM workspaces w
+                    JOIN revisions r ON r.workspace=w.id AND r.number=w.revision
+                    JOIN operations o ON o.workspace=w.id AND o.revision=w.revision
+                    WHERE o.id=? AND w.archived=0''', (oid,)).fetchone()
+                if current is None or tuple(current) != expected_workspace:
+                    raise ValueError('Workspace version changed before publication')
             if state=='completed' and db.execute('SELECT 1 FROM operation_cancellations WHERE operation=?',(oid,)).fetchone():
                 state='cancelled'
                 error='Cancellation requested; in-flight evidence retained, no automatic retry.'
-                if previous['kind'] in ('question','model_suggestions'):
+                if previous['kind'] == 'native_question_reasoning' and result is not None:
+                    content = encode({**result, 'eligible': False, 'phase': 'cancelled'})
+                if previous['kind'] in ('question','model_suggestions','native_meaning_application'):
                     error += ' Charges may apply.'
             if content is not None:require_capacity(db,max(0,len(content.encode())-len((previous['result'] or '').encode())))
             changed = db.execute('UPDATE operations SET state=?,result=?,error=?,updated=? WHERE id=? AND state=?',

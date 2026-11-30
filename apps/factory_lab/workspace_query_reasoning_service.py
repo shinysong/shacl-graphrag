@@ -79,14 +79,16 @@ def _checked_plan(service, row, proposal):
     return current
 
 
-def _receipt_statements(receipt, plan, oid, workspace_id, execution_id):
+def _receipt_statements(receipt, plan, oid, workspace_id, execution_id, *, expected_profile='rdfs'):
     """Check complete retained evidence before exposing any selectable advice."""
+    if expected_profile not in ('rdfs', 'owl-rl'):
+        raise ValueError('Unsupported receipt profile')
     raw = plan['projection']['combined_input']['text'].encode('utf-8')
     if (receipt.get('status') != 'completed' or receipt.get('reasoning_complete') is not True
             or receipt.get('artifact_completeness') != 'complete'
             or receipt.get('output_limit_reached') is not False
             or receipt.get('binary_sha256') != plan['binary_sha256']
-            or receipt.get('profile') != 'rdfs' or receipt.get('input_sha256') != sha256(raw).hexdigest()
+            or receipt.get('profile') != expected_profile or receipt.get('input_sha256') != sha256(raw).hexdigest()
             or receipt.get('input_bytes') != len(raw) or receipt.get('asserted_turtle') != raw.decode()):
         raise ValueError('Receipt is incomplete or differs from approved inputs')
     required = {'stdout', 'stderr', 'closure.ttl', 'certificate/asserted.tsv',

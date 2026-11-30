@@ -1,5 +1,7 @@
 # Factory Lab first-release readiness
 
+This is the historical first-release record. For the current workspace, SQLite onboarding and Docker instructions, see [the step-by-step guide](../setup/demo-quickstart.md). The results below retain their original scope.
+
 ## Candidate scope
 
 `0.1.0-rc1` is a local single-user demo over fictional factory data. Research conclusions are frozen separately in [research-freeze-001](research-freeze-001.md). This candidate is prepared locally, not published. No new paid calls, AWS starts, legacy service restarts, commits or pushes were performed.

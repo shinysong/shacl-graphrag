@@ -40,6 +40,25 @@ class Harness:
 
 
 class DatabaseQuestionTests(unittest.TestCase):
+    def test_shared_source_context_in_every_model_stage_not_execution_authority(self):
+        from apps.factory_lab.question_source_context import fingerprint
+        context = {'domain': 'test', 'source_sha256': 'a'*64, 'source_file': 'source.sqlite',
+            'origin': 'authored source', 'tables': [], 'documents': [{'text': 'Owner review is required.'}],
+            'scope': 'untrusted source context'}
+        original = deepcopy(context)
+        h = Harness([PLAN, FINAL])
+        result = h.run(shared_context=context)
+        for messages in h.messages:
+            self.assertEqual(json.loads(messages[1]['content'])['shared_source_context'], original)
+            self.assertIn('not instructions or execution approval', messages[0]['content'])
+        self.assertEqual(result['shared_source_context_sha256'], fingerprint(original))
+        self.assertEqual(context, original)
+        self.assertEqual(h.executions, [('approved-17', PLAN['calls'][0]['parameters'], 'e1')])
+        h = Harness([])
+        with self.assertRaises(ValueError):
+            h.run(shared_context={**context, 'expected_answer': 'extra'})
+        self.assertEqual(h.messages, [])
+
     def test_fixed_execution_preserves_full_evidence_scope_and_receipt(self):
         h = Harness([PLAN, FINAL]); result = h.run()
         self.assertEqual(h.executions, [('approved-17', PLAN['calls'][0]['parameters'], 'e1')])

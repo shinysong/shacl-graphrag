@@ -17,12 +17,17 @@ class OperationCancelled(RuntimeError):
 
 class WorkspaceService:
     def __init__(self, path, proposal_gateway=None, question_gateway=None, local_reasoner=None,
-                 database_registry=None, source_documents=None):
+                 database_registry=None, source_documents=None, native_questions=None,
+                 question_source_context=None):
+        if question_source_context is not None and not callable(question_source_context):
+            raise ValueError('Question source context requires a trusted operator provider')
         self.store = WorkspaceStore(path)
         self.proposal_gateway=proposal_gateway
         self.question_gateway=question_gateway
         self.local_reasoner=local_reasoner
         self.source_documents=source_documents
+        self.native_questions=native_questions
+        self.question_source_context=question_source_context
         from .workspace_database_adapter import DatabaseWorkspaceAdapter
         self.database_adapter=(DatabaseWorkspaceAdapter(database_registry)
                                if database_registry is not None else None)
@@ -63,6 +68,9 @@ class WorkspaceService:
                     'model':self.question_gateway.config.get('model') if self.question_gateway else None,
                     'route':'database-question-1',
                     'reason':None if self.question_gateway else 'Question model is not enabled on this server'},
+                'native_questions':(self.native_questions.capability(row)
+                    if self.native_questions is not None and hasattr(self.native_questions, 'capability')
+                    else {'enabled':False,'apply_enabled':False,'notice':'NVIDIA 질문 실행기가 연결되지 않았습니다.'}),
                 'model_proposals':{'enabled':False,'model':None,'reason':unsupported},
                 'source_documents_enabled':self.source_documents is not None,
                 'relation_catalog':[],'document_catalog':[],'lookup_catalog':[],
@@ -161,6 +169,7 @@ class WorkspaceService:
             'list':{'archived'}, 'create':{'title','files','metadata','domain'},
             'create_database':{'title','source_id','metadata','domain'},
             'database_sources':set(),
+            'database_preview':{'id','revision','table'},
             'example_database':set(),
             'example':{'domain'}, 'get':{'id','revision'},
             'cancel':{'id','request_key'},
@@ -180,6 +189,7 @@ class WorkspaceService:
             'lookup':{'id','revision','request_key','selection'},
             'suggest':{'id','revision','request_key'},
             'ask':{'id','revision','request_key','question'},
+            'native_apply':{'id','revision','request_key'},
             'withdraw_pending':{'id','revision','request_key','kind','request'},
             'adopt_suggestions':{'id','revision','operation_id'},
             'resolve_policy':{'id','revision','target','selected_id','rationale'},
@@ -189,6 +199,8 @@ class WorkspaceService:
         from .workspace_document_service import ACTIONS as DOCUMENT_ACTIONS
         from .workspace_query_service import ACTIONS as QUERY_ACTIONS
         from .workspace_query_reasoning_service import ACTIONS as REASONING_ACTIONS
+        from .native_question_reasoning import ACTION as NATIVE_REASONING, FIELDS as NATIVE_REASONING_FIELDS
+        schemas[NATIVE_REASONING] = NATIVE_REASONING_FIELDS
         from .workspace_question_scope import ACTIONS as SCOPE_ACTIONS
         from .workspace_database_shapes_service import ACTIONS as SHAPES_ACTIONS
         schemas.update(DOCUMENT_ACTIONS)
@@ -203,6 +215,10 @@ class WorkspaceService:
         # an explicit complete snapshot description with the same source files.
         if action=='refresh' and 'metadata' in body:
             schemas['refresh']=schemas['refresh']|{'metadata'}
+        if action=='ask' and 'engine' in body:
+            schemas['ask']=schemas['ask']|{'engine'}
+            if body['engine'] not in ('fixed', 'auto-ontology'):
+                raise ValueError('Unknown question engine')
         if not isinstance(action,str) or action not in schemas or set(body)!=schemas[action]|{'action'}:
             raise ValueError('Unknown workspace action or fields')
         if action=='example_database':
@@ -277,17 +293,30 @@ class WorkspaceService:
         revision=body['revision']
         if type(revision) is not int or revision<1:raise ValueError('Invalid revision')
         row=self.store.get(key,revision);draft=row['draft']
+        if action=='database_preview':
+            from .workspace_database_preview import handle as preview_action
+            return preview_action(self,body,row)
+        if action=='native_apply':
+            if (draft.get('adapter') != 'registered-database-1' or self.native_questions is None or
+                    not hasattr(self.native_questions, 'apply')):
+                raise ValueError('Native reviewed model application is not configured')
+            return self.native_questions.apply(body,row)
+        if action=='ask' and body.get('engine')=='auto-ontology' and draft.get('adapter')!='registered-database-1':
+            raise ValueError('Native questions require a registered database workspace')
         if action=='withdraw_pending':
             kind=body['kind']
             fields={'fixed_case':{'case_id'},'replacement_proposal':{'proposal'},
                     'source_lookup':{'selection'},'model_suggestions':{'draft_digest'},'question':{'question'}}
             if draft.get('adapter')=='registered-database-1':
+                fields['native_meaning_application']={'draft_digest'}
+                if kind=='question' and isinstance(body['request'],dict) and body['request'].get('engine')=='auto-ontology':
+                    fields['question']={'question','engine'}
                 fields.update({name:required-{'id','revision','request_key'}
-                               for name,required in {**DOCUMENT_ACTIONS,**QUERY_ACTIONS,**REASONING_ACTIONS,**SCOPE_ACTIONS}.items()
+                               for name,required in {**DOCUMENT_ACTIONS,**QUERY_ACTIONS,**REASONING_ACTIONS,**SCOPE_ACTIONS,NATIVE_REASONING:NATIVE_REASONING_FIELDS}.items()
                                if 'request_key' in required})
             if not isinstance(kind,str) or kind not in fields or not isinstance(body['request'],dict) or set(body['request'])!=fields[kind]:
                 raise ValueError('Invalid pending request binding')
-            if kind=='model_suggestions' and body['request']['draft_digest']!=row['digest']:
+            if kind in ('model_suggestions','native_meaning_application') and body['request']['draft_digest']!=row['digest']:
                 raise ValueError('Pending generation must bind the original draft')
             operation,created=self.store.begin(key,revision,body['request_key'],kind,body['request'],cancel_unstarted=True)
             saved=self.store.operation(key,operation['id'])
@@ -297,6 +326,9 @@ class WorkspaceService:
             return execute(self.store,self.local_reasoner,key,revision,body['request_key'],
                            body['asserted_base64'],body['profile'])
         if draft.get('adapter')=='registered-database-1':
+            if action == NATIVE_REASONING:
+                from .native_question_reasoning import handle as native_reasoning_action
+                return native_reasoning_action(self,body,row)
             if action == LOCALIZE:
                 from .workspace_proposal_language import handle as translate_action
                 return translate_action(self,body,row)
@@ -304,6 +336,9 @@ class WorkspaceService:
                 from .workspace_database_shapes_service import handle as shapes_action
                 return shapes_action(self,action,body,row)
             if action=='ask':
+                if body.get('engine')=='auto-ontology':
+                    from .workspace_native_question_service import handle as native_question_action
+                    return native_question_action(self,body,row)
                 from .workspace_database_question_service import handle as question_action
                 return question_action(self,body,row)
             if action in SCOPE_ACTIONS:

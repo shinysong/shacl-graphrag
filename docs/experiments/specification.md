@@ -455,3 +455,8 @@ See [bounded model and structure protocol](query-model-selection.md). The author
 ## Model-composed compound queries and final answers
 
 [Compound-query protocol](compound-query-composition.md) records four original-question decompositions, LLM-written dependency plans, actual fixed-query execution and twelve final answers across full/retrieved/checked conditions. The 24-call comparison completed after preserved format-only recovery. Independent original-requirement and answer audits found no demonstrated incremental checking benefit; known synthetic source and all uncertainties remain explicit.
+
+
+## NVIDIA DB 질문 실행 연결 점검 · 2026-11-25
+
+[실제 실행 기록](records/20261125-native-db-question.md)은 기존 쇼핑몰 예제의 질문 1건을 대상으로 한다. 공식 upstream API를 통해 의미 검색·생성 SQL·실제 SQLite 조회·응답 보존을 확인하는 연결 점검이며, 고정 실행기와의 효과 비교가 아니다. 원본 접근 권한과 의미 승인, 현재 자료 버전과 사용한 의미 모델 지문, 실제 조회와 미실행을 구분한다. 세 분야의 18개 질문·두 실행기 비교는 별도 사전 고정 입력을 사용하며 아직 실행하지 않았다. 이번 반환 5행을 평가 정답으로 런타임에 전달하거나 자동 수정에 재사용하지 않는다.

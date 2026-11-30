@@ -1,5 +1,7 @@
 # 실행 기록
 
+- [2026-11-25 NVIDIA 질문 실행기의 첫 실제 DB 응답](20261125-native-db-question.md) — 실제 질문 두 건, 승인 설명 인덱스 반영과 제한된 규칙 검토. 세 분야 36개 답변 비교와 SHACL 개선 효과는 미검증.
+
 - [2026-11-11 복합 질문 12건의 실제 LLM 답변과 독립 검토](2026-11-11-factory-complexity-llm.json) · [해석](../../journal/2026-11-11-compound-answer-review.md)
 
 - [2026-11-10 Factory Lab 자격 갱신과 실제 LLM 답변](2026-11-10-factory-renewal-live.json) — 한 작성 사례, Neo4j 조회 6건·LLM 호출 6회. 초안의 핵심 판단은 맞았고 검사 사유 혼용은 남았습니다.

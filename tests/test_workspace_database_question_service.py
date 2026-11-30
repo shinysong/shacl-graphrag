@@ -65,6 +65,41 @@ def request(row, key='ask'):
             'request_key': key, 'question': 'Count rows whose units are at least two'}
 
 
+def test_durable_operator_context_sent_all_calls_and_replay_without_provider(ready):
+    from apps.factory_lab.question_source_context import fingerprint
+    svc, row, gateway, _, path, registry = ready
+    context = {'domain': 'test', 'source_sha256': row['draft']['database']['snapshot_sha256'],
+        'source_file': 'source.sqlite', 'origin': 'authored source', 'tables': [],
+        'documents': [{'text': 'Owner review required.'}], 'scope': 'source observations only'}
+    svc.question_source_context = lambda saved: deepcopy(context)
+    op = svc.handle(request(row))['operation']
+    assert op['state'] == 'completed'
+    assert op['result']['shared_source_context_sha256'] == fingerprint(context)
+    assert op['result']['evidence'][0]['result']['artifact']['rows'] == [{'records': 2}]
+    for _, messages in gateway.calls:
+        assert json.loads(messages[1]['content'])['shared_source_context'] == context
+    assert len(gateway.calls) == 2
+    restarted = WorkspaceService(path, database_registry=registry)
+    assert restarted.handle(request(row))['operation'] == op
+    assert len(gateway.calls) == 2
+
+
+def test_fixed_context_source_mismatch_and_mid_response_change_preserve_failure(ready):
+    svc, row, gateway, _, _, _ = ready
+    context = {'domain': 'test', 'source_sha256': 'f'*64, 'source_file': 'source.sqlite',
+        'origin': 'authored source', 'tables': [], 'documents': [], 'scope': 'source observations only'}
+    svc.question_source_context = lambda saved: deepcopy(context)
+    mismatch = svc.handle(request(row))['operation']
+    assert mismatch['state'] == 'failed' and gateway.calls == []
+    context['source_sha256'] = row['draft']['database']['snapshot_sha256']
+    gateway.before_call = lambda count: context.update(scope='changed context')
+    stale = svc.handle(request(row, 'changed-context'))['operation']
+    assert stale['state'] == 'failed'
+    assert stale['result']['evidence'] == []
+    assert stale['result']['response_after_context_change']['content']
+    assert len(gateway.calls) == 1
+
+
 def test_actual_query_parity_restart_and_disabled_dependency_replay(ready):
     svc, row, gateway, approval, path, registry = ready
     assert svc.view(row['id'])['model_questions']['enabled']

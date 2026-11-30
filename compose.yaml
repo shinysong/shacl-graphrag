@@ -1,0 +1,21 @@
+# Linux Docker Engine: the server intentionally binds only to 127.0.0.1.
+# Host networking retains the existing browser Host/Origin checks.
+services:
+  factory-lab:
+    build: .
+    image: factory-lab-local:0.1.0
+    network_mode: host
+    environment:
+      FACTORY_LAB_PORT: ${FACTORY_LAB_PORT:-9261}
+    volumes:
+      - factory-lab-data:/var/lib/factory-lab
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=128m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+volumes:
+  factory-lab-data:

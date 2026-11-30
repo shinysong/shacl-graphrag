@@ -94,13 +94,12 @@ def test_domain_label_never_changes_arbitrary_schema(workspace, domain):
     assert not any(e['target'].startswith('products.') for e in other['entries'])
 
 
-def test_pending_approval_and_interpretation_required(workspace):
+def test_pending_requires_approval_but_meaning_is_optional(workspace):
     adapter, draft, _ = workspace
     key = draft['entries'][0]['id']
     with pytest.raises(ValueError, match='Review'):
         adapter.execute_rows(draft, {'entry_id': key, 'value': 'owner'})
-    with pytest.raises(ValueError, match='interpretation'):
-        adapter.change(draft, key, 'approved')
+    assert adapter.change(draft, key, 'approved')['entries'][0]['status'] == 'approved'
     with pytest.raises(ValueError):
         adapter.change(draft, key, 'excluded')
     with pytest.raises(ValueError):
@@ -165,3 +164,12 @@ def test_no_sql_paths_or_unbounded_queries(workspace):
             adapter.execute_rows(draft, {'entry_id': key, 'value': 'owner'}, limit=limit)
     injection = adapter.execute_rows(draft, {'entry_id': key, 'value': "' OR 1=1 --"})
     assert injection['total_matching_rows'] == 0
+
+
+def test_approved_database_column_allows_blank_meaning_and_roundtrip(workspace):
+    adapter, draft, _ = workspace
+    entry = draft['entries'][0]
+    changed = adapter.change(draft, entry['id'], 'approved', 'source_only', '', '')
+    restored = adapter.restore(changed)
+    field = next(e for e in restored['entries'] if e['id'] == entry['id'])
+    assert field['status'] == 'approved' and field['interpretation'] == ''

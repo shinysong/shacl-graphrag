@@ -147,8 +147,7 @@ class DatabaseWorkspaceAdapter:
         if entry['target'] != SOURCE_ONLY:
             raise DatabaseSourceError('Only reviewed source-column reuse is supported')
         _text(entry['note'], 'review note', required=entry['status'] == 'excluded')
-        _text(entry['interpretation'], 'reviewed interpretation',
-              required=entry['status'] == 'approved')
+        _text(entry['interpretation'], 'reviewed interpretation')
 
     def change(self, draft, entry_id, status, target=SOURCE_ONLY, note='', interpretation=''):
         updated = self.restore(draft)

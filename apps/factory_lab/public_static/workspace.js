@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const state = {csrf:'', current:null, tab:'library', busy:false, edited:false, edits:new Map(), policies:new Map(), detailOrder:[], area:'repositories', repositoryCatalog:[]};
 const recoveries=new Map();
-const cancellableExecutionKinds=new Set(['local_reasoning','database_reasoning_execute','database_query_execute']);
+const cancellableExecutionKinds=new Set(['local_reasoning','database_reasoning_execute','database_query_execute','native_apply','native_meaning_application','native_question_reasoning']);
 const terminalStates=new Set(['completed','failed','cancelled','interrupted']);
 function collectRecovery(id){
  if(!id)return [];
@@ -13,8 +13,8 @@ function collectRecovery(id){
   if(raw===null)continue;
   let request,malformed=false;
   try{request=JSON.parse(raw);if(!request||typeof request.request_key!=='string'||!request.request_key.length||request.request_key.length>120||!Number.isInteger(request.revision)||request.revision<1)throw Error();
-   if(!generation){if(request.action!==undefined){if(!reviewedActions.has(request.action)||request.workspace_id!==id||!validReviewedPayload(request.action,request.payload))throw Error();}
-    else if(request.question!==undefined){if(typeof request.question!=='string'||!request.question.trim())throw Error();}
+   if(!generation){if(request.action!==undefined){if(!reviewedActions.has(request.action)||request.workspace_id!==id||!validReviewedPayload(request.action,request.payload)||(request.action==='native_apply'&&!/^[a-f0-9]{64}$/.test(request.draft_digest||'')))throw Error();}
+    else if(request.question!==undefined){if(typeof request.question!=='string'||!request.question.trim()||(request.engine!==undefined&&request.engine!=='auto-ontology'))throw Error();}
     else if(request.selection){if(typeof request.selection!=='object'||Array.isArray(request.selection))throw Error();}
     else if(request.proposal){if(typeof request.proposal!=='object'||Array.isArray(request.proposal))throw Error();}
     else if(typeof request.case_id!=='string'||!request.case_id.length)throw Error();}
@@ -37,13 +37,13 @@ function clearRecovery(record){
  if(recalled(record.storage)===record.raw)remember(record.storage,null);
  record.resolved=recalled(record.storage)!==record.raw;
 }
-function recoveryKind(record){const r=record.request;return r?.action|| (record.generation?'model_suggestions':r?.question!==undefined?'question':r?.selection?'source_lookup':r?.proposal?'replacement_proposal':'fixed_case');}
+function recoveryKind(record){const r=record.request;if(r?.action==='native_apply')return 'native_meaning_application';return r?.action|| (record.generation?'model_suggestions':r?.question!==undefined?'question':r?.selection?'source_lookup':r?.proposal?'replacement_proposal':'fixed_case');}
 function announceRecovery(record){
  const type=record.generation?'의미 초안 생성':record.request.question!==undefined?'자유 질문':'직접 실행';
  const status=record.status;
  $('notice').textContent=`${type} · ${record.statusError?'상태 미확인. 요청은 보내지 않았습니다.':status.cancel_requested?operationProgressText({...status,kind:status.kind||recoveryKind(record)}):status.state==='not_recorded'?'접수 기록 없음. 요청은 보내지 않았습니다.':status.state==='running'?operationProgressText(status):`${labels[status.state]||status.state}. 저장된 실행을 열 수 있습니다.`}`;
 }
-function recoveryPayload(record){const r=record.request;return r.action?r.payload:record.generation?{draft_digest:record.originalDigest||r.draft_digest}:r.question!==undefined?{question:r.question}:r.selection?{selection:r.selection}:r.proposal?{proposal:r.proposal}:{case_id:r.case_id};}
+function recoveryPayload(record){const r=record.request;if(r.action==='native_apply')return {draft_digest:r.draft_digest};return r.action?r.payload:record.generation?{draft_digest:record.originalDigest||r.draft_digest}:r.question!==undefined?{question:r.question,...(r.engine==='auto-ontology'?{engine:r.engine}:{})}:r.selection?{selection:r.selection}:r.proposal?{proposal:r.proposal}:{case_id:r.case_id};}
 function acceptRecoveryStatus(record,status){
  if(!status||!['unknown','not_recorded','running',...terminalStates].includes(status.state))throw Error('서버 상태 형식을 확인할 수 없습니다.');
  if(terminalStates.has(status.state)&&typeof status.id!=='string')throw Error('저장된 실행의 식별자가 없습니다.');
@@ -54,7 +54,7 @@ function recoveryEligibility(record){
  const w=state.current;
  if(!w||w.id!==record.id)return '원래 자료실을 먼저 불러오세요.';
  if(!mutable()||w.revision!==record.request.revision)return '원래 버전에서 새 실행을 시작할 수 없습니다. 현재 활성 버전과 요청 당시 버전이 같아야 합니다.';
- if(record.generation&&(!w.model_proposals?.enabled||w.draft.adapter!=='commerce-csv-1')||record.request.question!==undefined&&!w.model_questions?.enabled)return '외부 모델이 비활성화되어 원래 요청을 보낼 수 없습니다.';
+ if(record.generation&&(!w.model_proposals?.enabled||w.draft.adapter!=='commerce-csv-1')||record.request.question!==undefined&&!(record.request.engine==='auto-ontology'?w.native_questions?.enabled:w.model_questions?.enabled))return '외부 모델이 비활성화되어 원래 요청을 보낼 수 없습니다.';
  if([...recoveries.values()].some(other=>other!==record&&!other.resolved&&recalled(other.storage)===other.raw&&(other.malformed||['unknown','running'].includes(other.status.state))))return '다른 원래 요청의 서버 상태를 먼저 확인하세요. 실행 중이면 완료 후에 보낼 수 있습니다.';
  return '';
 }
@@ -138,7 +138,15 @@ async function openSavedOperation(id,operationId){
  if(!canLeave())return false;
  const full=await api({action:'operation',id,operation_id:operationId});
  if(!state.current||state.current.id!==id||(full.kind==='extension_review'&&full.state==='completed'))await show(await api({action:'get',id,revision:null}));
- if(full.kind==='model_suggestions'){state.tab='review';state.preparationToolsOpen??=new Map();state.preparationToolsOpen.set(id,true);}
+ if(full.kind==='native_question_reasoning'){
+  const qid=full.request?.question_operation_id;if(typeof qid==='string'){
+   const question=await api({action:'operation',id,operation_id:qid});
+   if(question.kind!=='question'||question.workspace!==id)throw Error('검토와 연결된 원래 질문을 확인할 수 없습니다.');
+   includeChatTurn(id,qid);retainOperation(question);
+  }
+  state.tab='questions';
+ }
+ else if(full.kind==='model_suggestions'){state.tab='review';state.preparationToolsOpen??=new Map();state.preparationToolsOpen.set(id,true);}
  else if(reviewedActions.has(full.kind)&&!['database_query_execute','database_question_scope'].includes(full.kind)){state.tab='review';}
  else if(['extension_import','extension_review','extension_invocation_association','local_reasoning','database_shapes_propose','database_shapes_validate','extension_localize'].includes(full.kind)){state.tab='review';extensionUI.open.set(id,true);}
  else{state.tab='questions';setHistoryOpen(true);}
@@ -149,10 +157,10 @@ async function openRecovery(record){await task(async()=>{if(await openSavedOpera
 async function sendRecovery(record){
  if(record.status.state!=='not_recorded'||recoveryEligibility(record)||record.generation&&!canLeave())return;
  const kind=recoveryKind(record),r=record.request;
- const notice=kind==='model_suggestions'?'원래 버전의 원문 전체를 외부 모델에 보내며 유료 호출 1회를 시도합니다. 기존 승인은 자동으로 바뀌지 않습니다.':kind==='question'?'원래 질문과 조회 근거를 외부 모델에 보내며 질문에 따라 최대 4회 유료 호출합니다.':'원래 자료 버전과 조회 조건으로 실행합니다. 모델을 호출하지 않습니다.';
+ const notice=kind==='native_meaning_application'?'원래 버전의 승인한 필드 설명을 검색에 반영하며 임베딩 유료 호출이 생길 수 있습니다.':kind==='question'&&r.engine==='auto-ontology'?'원래 NVIDIA 실행기로 질문·의미 검색·SQL 생성과 읽기 전용 조회를 실행합니다. 여러 번 유료 호출할 수 있고 자동 전환·재시도하지 않습니다.':kind==='model_suggestions'?'원래 버전의 원문 전체를 외부 모델에 보내며 유료 호출 1회를 시도합니다. 기존 승인은 자동으로 바뀌지 않습니다.':kind==='question'?'원래 질문과 조회 근거를 외부 모델에 보내며 질문에 따라 최대 4회 유료 호출합니다.':'원래 자료 버전과 조회 조건으로 실행합니다. 모델을 호출하지 않습니다.';
  if(!window.confirm(notice+' 이 원래 요청을 지금 보낼까요?'))return;
  state.explicitRecovery=record.key;record.status={state:'unknown'};renderRecovery();
- try{if(r.action)await task(()=>reviewedSubmit(r.action,r.payload,r.request_key,r.revision));else if(record.generation)await generateSuggestions(r.request_key,r.revision);else if(r.question!==undefined)await askQuestion(r.question,r.request_key,r.revision);else await execute(r.case_id,r.request_key,r.revision,r.proposal,r.selection);}
+ try{if(r.action)await task(()=>reviewedSubmit(r.action,r.payload,r.request_key,r.revision));else if(record.generation)await generateSuggestions(r.request_key,r.revision);else if(r.question!==undefined)await askQuestion(r.question,r.request_key,r.revision,r.engine||'fixed');else await execute(r.case_id,r.request_key,r.revision,r.proposal,r.selection);}
  finally{state.explicitRecovery=null;renderRecovery();}
 }
 function assertRequestAllowed(storage,requestKey){
@@ -190,7 +198,7 @@ function applyArea(){
  $('welcome').hidden=chat||Boolean(state.current);$('workspace').hidden=!state.current;
  document.querySelector('.workspace-head').hidden=chat;document.querySelector('#workspace>.tabs').hidden=chat;$('summary').hidden=chat;
  $('chat-review-repository').disabled=!state.current;
- if(chat&&state.current){const entries=state.current.draft.entries||[],approved=entries.filter(e=>e.status==='approved').length;const pending=entries.filter(e=>['pending','insufficient'].includes(e.status)).length;$('chat-repository-status').textContent=`${state.current.title} · 버전 ${state.current.revision} · 승인 ${approved}개 · 미승인 ${pending}개${state.current.archived?' · 보관된 저장소: 새 질문 불가':''} · 자료 구조·샘플은 탐색할 수 있고, 업무 조회는 승인 범위에서 실행합니다.`;}
+ if(chat&&state.current){const entries=state.current.draft.entries||[],approved=entries.filter(e=>e.status==='approved').length;const pending=entries.filter(e=>['pending','insufficient'].includes(e.status)).length;$('chat-repository-status').textContent=`${state.current.title} · 버전 ${state.current.revision} · 승인 ${approved}개 · 미승인 ${pending}개${state.current.archived?' · 보관된 저장소: 새 질문 불가':''} · ${state.questionEngines?.get(state.current.id)==='auto-ontology'?'NVIDIA: 별도 허용한 DB 스냅샷 전체를 읽습니다. 필드 승인은 설명의 검토 상태입니다.':'자료 구조·샘플은 탐색할 수 있고, 업무 조회는 승인 범위에서 실행합니다.'}`;}
  else if(chat)$('chat-repository-status').textContent='저장소를 선택하세요. 승인할 자료가 남았다면 저장소의 검토·승인에서 먼저 확인할 수 있습니다.';
  renderChatPicker();remember('operations-area',state.area);
 }
@@ -245,8 +253,8 @@ function retainOperation(full){
  }
 }
 async function showExecution(operation){if(operation.kind==='question')includeChatTurn(state.current.id,operation.id);const row=await api({action:'get',id:state.current.id,revision:null});const index=row.operations.findIndex(o=>o.id===operation.id);if(index>=0)row.operations[index]=operation;else row.operations.unshift(operation);await show(row);retainOperation(operation);render();}
-async function show(row,edits=new Map(),policies=new Map()){if(state.current&&(state.current.id!==row.id||state.current.revision!==row.revision)){const prefix=state.current.id+':';for(const store of [extensionUI.staged,extensionUI.drafts])for(const key of store.keys())if(key.startsWith(prefix))store.delete(key);}state.detailOrder=[];if(state.area==='chat')await hydrateChatTurns(row);state.current=row;$('gateway-status').textContent=row.model_questions?.enabled?'외부 모델 질문 선택 가능':row.model_proposals?.enabled?'외부 모델 생성 선택 가능':'외부 모델 비활성';state.edits=edits;state.policies=policies;state.edited=extensionDirty();remember('operations-workspace-id',row.id);remember(state.area==='chat'?'operations-chat-repository':'operations-library-repository',row.id);$('welcome').hidden=true;$('workspace').hidden=false;collectRecovery(row.id);render();renderRecovery();await list();}
-function render(){stashQuestionCursor();renderRecovery();if(state.tab==='questions')state.area='chat';else state.area='repositories';applyArea();const w=state.current,d=w.draft;$('workspace-title').textContent=w.title;$('workspace-meta').textContent=`${isDatabaseWorkspace()?d.domain+' · 등록 스냅샷':d.adapter==='commerce-csv-1'?'쇼핑몰 운영':'제조 운영'} / 버전 ${w.revision}${w.archived?' / 보관됨':''}`;$('archive').textContent=w.archived?'자료실 복구':'보관하기';$('summary').replaceChildren();for(const [num,title] of [[d.sources.length,isDatabaseWorkspace()?'등록된 표':'저장한 파일'],[d.entries.filter(e=>e.status==='pending'||e.status==='insufficient').length,'검토할 항목'],[d.entries.filter(e=>e.status==='approved').length,'승인한 항목'],[w.operation_count??w.operations.length,'실행 기록']]){const n=el('div',undefined,'stat');n.append(el('strong',String(num)),el('span',title));$('summary').append(n);}document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-current',b.dataset.tab===state.tab?'page':'false'));const root=$('content');$('workspace').dataset.view=state.tab;root.replaceChildren();if(!mutable())root.append(el('p','이전 버전 또는 보관 자료입니다. 편집과 새 실행은 현재 활성 버전에서 가능합니다.','callout'));document.querySelector('[data-tab=questions]').textContent=isDatabaseWorkspace()?'원본 조회':'질문하기';document.querySelector('main>footer').textContent=isDatabaseWorkspace()?'고정 스냅샷과 승인한 열의 범위에서 조회합니다. 현재 원본의 최신성·업무상 완전성은 확인하지 않습니다.':'검토 결과는 저장된 자료와 정해진 규칙의 범위에 한정됩니다. 실제 주문·결제·재고는 변경하지 않습니다.';(isDatabaseWorkspace()?{library:renderDatabaseLibrary,review:renderDatabaseReview,questions:renderDatabaseQuestions,changes:renderDatabaseChanges}:{library:renderLibrary,review:renderReview,questions:renderQuestions,changes:renderChanges})[state.tab](root);}
+async function show(row,edits=new Map(),policies=new Map()){if(state.current&&(state.current.id!==row.id||state.current.revision!==row.revision)){const prefix=state.current.id+':';for(const store of [extensionUI.staged,extensionUI.drafts])for(const key of store.keys())if(key.startsWith(prefix))store.delete(key);}state.detailOrder=[];if(state.area==='chat')await hydrateChatTurns(row);state.current=row;$('gateway-status').textContent=row.native_questions?.enabled?'NVIDIA auto-ontology 질문 연결됨':row.model_questions?.enabled?'외부 모델 질문 선택 가능':row.model_proposals?.enabled?'외부 모델 생성 선택 가능':'외부 모델 비활성';state.edits=edits;state.policies=policies;state.edited=extensionDirty();remember('operations-workspace-id',row.id);remember(state.area==='chat'?'operations-chat-repository':'operations-library-repository',row.id);$('welcome').hidden=true;$('workspace').hidden=false;collectRecovery(row.id);render();renderRecovery();await list();}
+function render(){stashQuestionCursor();renderRecovery();if(state.tab==='questions')state.area='chat';else state.area='repositories';applyArea();const w=state.current,d=w.draft;$('workspace-title').textContent=w.title;$('workspace-meta').textContent=`${isDatabaseWorkspace()?d.domain+' · 등록 스냅샷':d.adapter==='commerce-csv-1'?'쇼핑몰 운영':'제조 운영'} / 버전 ${w.revision}${w.archived?' / 보관됨':''}`;$('archive').textContent=w.archived?'자료실 복구':'보관하기';$('summary').replaceChildren();for(const [num,title] of [[d.sources.length,isDatabaseWorkspace()?'등록된 표':'저장한 파일'],[d.entries.filter(e=>e.status==='pending'||e.status==='insufficient').length,'검토할 항목'],[d.entries.filter(e=>e.status==='approved').length,'승인한 항목'],[w.operation_count??w.operations.length,'실행 기록']]){const n=el('div',undefined,'stat');n.append(el('strong',String(num)),el('span',title));$('summary').append(n);}document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-current',b.dataset.tab===state.tab?'page':'false'));const root=$('content');$('workspace').dataset.view=state.tab;root.replaceChildren();if(!mutable())root.append(el('p','이전 버전 또는 보관 자료입니다. 편집과 새 실행은 현재 활성 버전에서 가능합니다.','callout'));document.querySelector('[data-tab=questions]').textContent=isDatabaseWorkspace()?'원본 조회':'질문하기';document.querySelector('main>footer').textContent=isDatabaseWorkspace()?'선택한 실행기의 자료 접근 범위와 의미 모델 버전으로 조회합니다. 원본의 최신성·업무상 완전성을 보증하지 않습니다.':'검토 결과는 저장된 자료와 정해진 규칙의 범위에 한정됩니다. 실제 주문·결제·재고는 변경하지 않습니다.';(isDatabaseWorkspace()?{library:renderDatabaseLibrary,review:renderDatabaseReview,questions:renderDatabaseQuestions,changes:renderDatabaseChanges}:{library:renderLibrary,review:renderReview,questions:renderQuestions,changes:renderChanges})[state.tab](root);}
 function heading(root,title,text){const n=el('div',undefined,'section-head');const h=el('div');h.append(el('h2',title),el('p',text,'muted'));n.append(h);root.append(n);return n;}
 function currencyLabel(value){return ({unknown:'미확인',mixed:'여러 통화',not_applicable:'해당 없음',KRW:'원 (KRW)'})[value]||value;}
 function sourcePreview(source){
@@ -263,7 +271,7 @@ function sourcePreview(source){
  return card;
 }
 function isDatabaseWorkspace(){return state.current?.draft.adapter==='registered-database-1';}
-const databaseUI={tables:new Map(),review:new Map()};
+const databaseUI={tables:new Map(),review:new Map(),previews:new Map()};
 function databaseValue(value){return value===null?'NULL':typeof value==='object'?JSON.stringify(value):String(value??'미확인');}
 function registeredDatabaseStart(){
  const card=el('article',undefined,'card database-create');card.append(el('h2','DB 연결하기'),el('p','예시 SQLite DB를 연결하거나 운영자가 등록한 원본을 선택하세요. 연결하면 실제 스키마·표본을 읽습니다. 이 단계는 LLM 호출이나 의미 승인이 아닙니다.','muted'));
@@ -281,15 +289,15 @@ function registeredDatabaseStart(){
   content.append(form);
  })),content);document.querySelector('.start-grid').insertBefore(card,document.querySelector('.start-grid>form'));
 }
-function databaseOnboarding(root){
+function databaseLegacyExample(root){
  const d=state.current.draft;if(state.current.database_example?.id!=='shop-sqlite-v1')return;
- const card=el('article',undefined,'card database-onboarding');card.dataset.testid='database-onboarding';
+ const card=el('article',undefined,'card database-onboarding');card.dataset.testid='database-legacy-example';
  const fields=d.entries.filter(e=>e.source.file==='products'&&['sku','name','available'].includes(e.source.column));
  const approved=fields.filter(e=>e.status==='approved').length;
- card.append(el('h2','DB 연결에서 질문까지'),el('p','전체 10개 열을 모두 승인할 필요는 없습니다. 먼저 상품의 식별자·이름·재고 3개 열만 확인해 원본 조회를 시작해 보세요.','callout'));
+ card.append(el('h2','기존 조회 도구 예제'),el('p','전체 10개 열을 모두 승인할 필요는 없습니다. 먼저 상품의 식별자·이름·재고 3개 열만 확인해 원본 조회를 시작해 보세요.','callout'));
  const steps=el('ol');steps.append(el('li','연결 완료: 실제 SQLite의 3개 표와 선언된 외래키, 표본을 읽었습니다. 의미를 추론하거나 모델을 호출하지 않았습니다.'),el('li','의미 초안 선택: 아래에서 직접 의미를 검토하거나 NVIDIA auto-ontology의 LLM 제안을 요청할 수 있습니다. 생성 결과는 승인 대기로 저장됩니다.'),el('li',`필요한 열 검토: products의 sku·name·available 중 ${approved}/3개 승인됨. 예시 값과 의미를 확인하고 필요한 열만 저장하세요.`),el('li','조회와 질문: 승인한 열로 원본을 조회합니다. 채팅에서 DB 값을 찾으려면 조회 정의도 검토·승인합니다. 재고 기록만으로 주문 변경을 허가하지 않습니다.'));card.append(steps);
  const review=button('상품 3개 열 검토하기',()=>{if(!canLeave())return;state.tab='review';render();const inventory=document.querySelector('.review-inventory');const select=inventory?.querySelector('select[id$="-source"]');if(select){select.value='products';select.dispatchEvent(new Event('change'));}inventory?.scrollIntoView({block:'start'});});review.dataset.testid='review-example-fields';review.disabled=!mutable();
- const native=button('LLM으로 의미 초안 제안받기 · 실행 창 열기',()=>document.dispatchEvent(new CustomEvent('factory-native-open',{detail:{workspaceId:state.current.id}})));native.disabled=!mutable()||!$('shared-bar');native.dataset.testid='example-native-open';
+ const native=button('LLM으로 의미 초안 제안받기 · 실행 창 열기',()=>document.dispatchEvent(new CustomEvent('factory-native-open',{detail:{workspaceId:state.current.id}})));native.disabled=!mutable()||!$('shared-bar');native.dataset.testid='legacy-native-open';
  const query=button('상품 조회 정의 초안 만들기 · 모델 호출 없음',()=>{if(!canLeave())return;task(async()=>{const byName=Object.fromEntries(fields.map(e=>[e.source.column,e.id]));const field=name=>({entry_id:byName[name],alias:'p'});const spec={id:'example_product_lookup',title:'상품번호로 기록된 이름과 재고 조회',question_scope:'상품번호가 정확히 일치하는 상품의 이름과 기록된 가용 수량 조회',root:field('sku'),joins:[],parameters:{sku:'text'},filters:[{field:field('sku'),op:'eq',parameter:'sku'}],projection:['sku','name','available'].map(name=>({field:field(name),name})),group_by:[],aggregates:[],distinct:false,output_kind:'recorded_facts',limitations:['가상 예시의 고정 스냅샷입니다. 현재 재고·예약·주문 변경 가능 여부를 검증하지 않습니다.'],policy_references:[],null_policy:'exclude_from_aggregates_preserve_projection',empty_groups:'absent',measure_grain:'p'};await reviewedSubmit('database_query_propose',{spec,origin:{kind:'packaged_example_template',example_id:'shop-sqlite-v1',model_called:false},relation_operation_ids:[]});});});query.disabled=!mutable()||approved!==3;query.dataset.testid='example-query-template';
  card.append(review,native,el('p','상품 열의 의미 예시: sku는 상품번호, name은 상품명, available은 기록된 가용 수량입니다. 연결만으로 이 설명이 자동 승인되지는 않습니다.','muted'),query,el('p','조회 정의 초안은 제공된 예제 템플릿입니다. LLM이 만든 쿼리가 아닙니다. 초안을 열어 조건과 출력을 확인하고 승인한 뒤 채팅에서 “P-102 상품의 이름과 기록된 재고를 알려줘”라고 질문하세요.','muted'));
  if(!$('shared-bar'))card.append(el('p','이 서버에는 화면에서 NVIDIA 실행기를 여는 기능이 없습니다. 직접 필드를 검토하거나 외부 결과 파일을 가져올 수 있습니다.','muted'));
@@ -299,11 +307,16 @@ function databaseSourceSummary(root){
  const d=state.current.draft;root.append(kv({'분야 이름':d.domain,'등록 원본':d.database.label,'표 수':d.sources.length,'전체 등록 행 수':d.sources.reduce((n,s)=>n+s.row_count,0)}),detail('고정 원본 버전과 식별자',d.database),el('p','표 미리보기는 제한된 샘플입니다. 승인한 열의 조회는 샘플 밖을 포함한 전체 고정 스냅샷을 사용합니다. 원본의 현재 상태나 업무상 완전성을 보증하지 않습니다.','muted'));
 }
 // Reviewed contracts are saved separately from the editable field draft.
-const reviewedActions=new Set(['database_question_scope','database_external_relation_propose','database_external_relation_reject','database_relation_propose','database_relation_approve','database_query_propose','database_query_approve','database_query_execute','database_document_review','database_document_read']);
+const reviewedActions=new Set(['native_question_reasoning','native_apply','database_question_scope','database_external_relation_propose','database_external_relation_reject','database_relation_propose','database_relation_approve','database_query_propose','database_query_approve','database_query_execute','database_document_review','database_document_read']);
 const reviewedUI={forms:new Map(),dirty:new Set(),catalogs:new Map(),questionPanels:new Map()};
 const sourceReasoningActions=new Set(['database_reasoning_propose','database_reasoning_approve','database_reasoning_execute','database_reasoning_advisory_use']);
 for(const action of sourceReasoningActions)reviewedActions.add(action);
 function validReviewedPayload(action,payload){
+ if(action==='native_question_reasoning'){
+  const fields=['question_operation_id','execution_index','projection_spec','ontology_base64','profile'];
+  return payload&&typeof payload==='object'&&!Array.isArray(payload)&&Object.keys(payload).length===fields.length&&fields.every(k=>Object.hasOwn(payload,k))&&typeof payload.question_operation_id==='string'&&/^[a-f0-9]{32}$/.test(payload.question_operation_id)&&Number.isInteger(payload.execution_index)&&payload.execution_index>=0&&payload.projection_spec&&typeof payload.projection_spec==='object'&&!Array.isArray(payload.projection_spec)&&typeof payload.ontology_base64==='string'&&payload.ontology_base64.length<=400000&&['rdfs','owl-rl'].includes(payload.profile);
+ }
+ if(action==='native_apply')return payload&&typeof payload==='object'&&!Array.isArray(payload)&&Object.keys(payload).length===0;
  if(action==='database_question_scope'){
   const fields=['question','unresolved_requirements','reason_kind','assessment_note','evidence_operation_ids','human_confirmed'];
   return payload&&typeof payload==='object'&&!Array.isArray(payload)&&Object.keys(payload).length===fields.length&&fields.every(k=>Object.hasOwn(payload,k))&&typeof payload.question==='string'&&payload.question.trim().length>0&&payload.question.length<=4000&&typeof payload.assessment_note==='string'&&payload.assessment_note.trim().length>0&&payload.assessment_note.length<=4000&&Object.hasOwn(questionScopeReasons,payload.reason_kind)&&Array.isArray(payload.unresolved_requirements)&&payload.unresolved_requirements.length>0&&payload.unresolved_requirements.length<=20&&payload.unresolved_requirements.every(v=>typeof v==='string'&&v.trim().length>0&&v.length<=1000)&&Array.isArray(payload.evidence_operation_ids)&&payload.evidence_operation_ids.length<=20&&payload.evidence_operation_ids.every(v=>typeof v==='string'&&v.trim().length>0)&&new Set(payload.evidence_operation_ids).size===payload.evidence_operation_ids.length&&payload.human_confirmed===true;
@@ -327,7 +340,7 @@ async function reviewedSubmit(action,payload,requestKey=crypto.randomUUID(),revi
  if(!mutable())throw Error('현재 활성 버전에서만 저장하거나 실행할 수 있습니다.');
  if(!validReviewedPayload(action,payload))throw Error('저장할 요청 형식이 올바르지 않습니다.');
  const storage='operations-request-'+state.current.id;assertRequestAllowed(storage,requestKey);
- const request={action,workspace_id:state.current.id,revision,request_key:requestKey,payload};
+ const request={action,workspace_id:state.current.id,revision,request_key:requestKey,payload,...(action==='native_apply'?{draft_digest:state.current.digest}:{})};
  if(!recalled(storage))remember(storage,JSON.stringify(request));
  if(!recalled(storage))throw Error('요청 복구 정보를 저장할 수 없습니다. 브라우저 저장소를 확인하세요.');
  collectRecovery(state.current.id);renderRecovery();
@@ -340,7 +353,7 @@ async function reviewedSubmit(action,payload,requestKey=crypto.randomUUID(),revi
  }
  if(response.operation.state==='completed'){if(action.startsWith('database_external_relation_'))reviewedUI.dirty.delete(reviewedKey()+':external-relation:'+payload.operation_id+':'+payload.candidate_id+(action.endsWith('_reject')?':rejection':':proposal'));const suffix={database_query_propose:'query',database_document_review:'documents'}[action];if(suffix)reviewedUI.dirty.delete(reviewedKey()+':'+suffix);if(action.endsWith('_approve'))reviewedUI.dirty.delete(reviewedKey()+':approval:'+payload.proposal_operation_id);reviewedUI.catalogs.delete(reviewedKey());}
  if(action==='database_question_scope'&&response.operation.state==='completed'){reviewedUI.dirty.delete(reviewedKey()+':question-scope');reviewedUI.forms.delete(reviewedKey()+':question-scope');}
- state.tab=['database_query_execute','database_question_scope'].includes(action)?'questions':'review';render();focusOperation(response.operation.id);
+ if(action==='native_apply'){await show(await api({action:'get',id:state.current.id,revision:null}));state.tab='questions';}else state.tab=['database_query_execute','database_question_scope','native_question_reasoning'].includes(action)?'questions':'review';render();focusOperation(response.operation.id);
  if(cancellableExecutionKinds.has(action))$('notice').textContent=operationProgressText(response.operation);
 }
 function reviewedCatalog(category,onChoose){
@@ -567,22 +580,55 @@ function reviewedOperation(op){if(op.kind==='database_question_scope')return que
  card.append(el('p','정책 해석·사실성·업무상 완전성은 확인하지 않습니다. 현재 의존성은 미점검입니다. 과거 결과는 당시 저장본입니다.','muted'),detail('요청과 저장 기록 · 진단용',{id:op.id,request:op.request,result:r,error:op.error}));if(!mutable())card.querySelectorAll('input,textarea,select').forEach(n=>n.disabled=true);if(terminalStates.has(op.state))reviewedUI.forms.set(cacheKey,card);return card;}
 function reviewedReviewPanel(root){root.append(reviewedDocuments(),reviewedRelations());for(const category of ['relation','query','paragraph'])root.append(reviewedCatalog(category));for(const op of state.current.operations.filter(o=>reviewedActions.has(o.kind)&&!['database_query_execute','database_question_scope'].includes(o.kind)))root.append(operationCard(op));}
 
+function databaseReviewDestination(selector){
+ if(!canLeave())return;state.area='repositories';state.tab='review';render();
+ const target=document.querySelector(selector||'.review-inventory');if(target){target.scrollIntoView({block:'start'});const focus=target.querySelector('h2,h3,summary');if(focus){focus.tabIndex=-1;focus.focus({preventScroll:true});}}
+}
+function databaseOnboarding(root){
+ const w=state.current,latest=w.latest_extension,native=w.native_questions||{},approved=w.draft.entries.filter(e=>e.status==='approved').length,pending=w.draft.entries.filter(e=>['pending','insufficient'].includes(e.status)).length;
+ const flow=el('section',undefined,'database-flow');flow.dataset.testid='database-onboarding';
+ const meaning=el('article',undefined,'card database-flow-step');meaning.append(el('p','2단계 · auto-ontology','eyebrow'),el('h2','데이터 의미·관계 제안'),el('p','NVIDIA auto-ontology가 스키마와 표본을 바탕으로 LLM 설명·관계 후보를 제안합니다. DB에 선언된 외래키와 새 의미 관계 후보를 구분해 저장하며, 결과는 자동 승인되지 않습니다.','muted'));
+ const generate=button('데이터 의미·관계 제안 (auto-ontology)',()=>{if(canLeave())document.dispatchEvent(new CustomEvent('factory-native-open',{detail:{workspaceId:w.id}}));},'primary');generate.dataset.testid='example-native-open';generate.disabled=!mutable()||!$('shared-bar');meaning.append(generate,el('p','버튼을 누르면 실행 창이 열립니다. 실제 생성은 창에서 유료 실행을 선택해야 시작됩니다.','muted'));
+ if(!$('shared-bar'))meaning.append(el('p','이 서버에서는 NVIDIA 생성 실행 창을 사용할 수 없습니다. 필드를 직접 검토하거나 저장한 제안 파일을 가져오세요.','callout'));
+ if(latest){const summary=el('div',undefined,'database-proposal-summary');summary.append(el('h3',latest.origin==='observed_native_semantic_generation'?'저장된 LLM 제안':'저장된 카탈로그·외부 제안'),el('p',`원본 열 ${latest.physical_columns}개 · 의미 개념 ${latest.semantic_concepts}개 · 선언된 FK ${latest.declared_relations}개 · 의미 관계 후보 ${latest.semantic_relations}개 · 미지원 ${latest.unsupported}개`),el('p',latest.stale?'이전 버전의 제안입니다. 현재 자료와 다시 대조하세요.':'아래 단계에서 원본·제안·현재 승인 내용을 대조하세요.','muted'),button('제안 결과 열기 · 원본과 비교',()=>task(()=>openSavedOperation(w.id,latest.operation_id))));meaning.append(summary);}
+ else meaning.append(el('p','아직 저장된 제안이 없습니다. 실행 창에서 진행 상태와 실패·완료 결과를 확인할 수 있습니다.','muted'));
+ const review=el('article',undefined,'card database-flow-step');review.append(el('p','3단계 · 사람의 검토','eyebrow'),el('h2','필요한 의미를 확인하고 승인'),el('p',`승인 ${approved}개 · 미승인 ${pending}개. 원본 값 → 제안 → 수정할 설명을 대조해 필요한 필드만 승인하세요. 관계 후보의 승인과 원본 접근 허용은 별도입니다.`),button('의미 제안 검토·승인',()=>databaseReviewDestination('.review-inventory')));
+ if(native.apply_enabled){const apply=button('승인한 필드 설명을 NVIDIA 검색에 반영',()=>{if(!canLeave())return;if(window.confirm('현재 승인한 필드 설명을 upstream 의미 모델에 반영하고 임베딩합니다. 유료 호출이 생길 수 있습니다. 관계·계산식·원본 접근 권한은 바꾸지 않습니다. 진행할까요?'))task(()=>reviewedSubmit('native_apply',{}));});apply.disabled=!mutable()||hasPending();review.append(apply);}
+ const chat=el('article',undefined,'card database-flow-step');chat.append(el('p','4단계 · 실제 DB 질문','eyebrow'),el('h2','auto-ontology로 질문하기'),el('p','의미 검색 → LLM SQL 생성·검사 → 읽기 전용 DB 조회 → 답변. 생성한 SQL·반환 행·자료 버전·비용은 실행 상세에서 확인합니다.','muted'));
+ const ask=button('auto-ontology로 질문하기',()=>{if(!canLeave())return;state.questionEngines??=new Map();state.questionEngines.set(w.id,'auto-ontology');state.area='chat';state.tab='questions';render();},'primary');ask.disabled=!mutable()||!native.enabled;ask.dataset.testid='onboarding-native-question';chat.append(ask,el('p',native.notice||'이 저장소에는 NVIDIA 질문 실행 연결이 준비되지 않았습니다. 의미 제안 생성이나 필드 승인만으로 실행 권한이 생기지는 않습니다.',native.enabled?'muted':'callout'));
+ const checks=el('article',undefined,'card database-flow-step');checks.append(el('p','5단계 · 별도 규칙 검토','eyebrow'),el('h2','SHACL 초안·검사 범위 확인'),el('p','DB 타입·NOT NULL에서 만드는 SHACL 초안과 표본 검사 결과를 확인합니다. auto-ontology 관계 생성과 별개이며, 답변의 업무상 정확성이나 전체 DB 적합성을 보증하지 않습니다.','muted'),button('SHACL 검토 화면 열기',()=>databaseReviewDestination('[data-testid="database-shapes"]')));
+ flow.append(meaning,review,chat,checks);root.append(flow);
+}
 function renderDatabaseLibrary(root){
- databaseOnboarding(root);
- heading(root,'등록 원본과 표 구조','고정된 데이터베이스 스냅샷의 전체 표 수와 행 수를 표시합니다.');databaseSourceSummary(root);
- const sources=state.current.draft.sources;if(!sources.length){root.append(el('p','등록 스냅샷에 표가 없습니다.','muted'));return;}
- const chosen=databaseUI.tables.get(state.current.id)||sources[0].name,choice=select(sources.map(s=>[s.name,`${s.name} · 전체 ${s.row_count}행`]),chosen),preview=el('article',undefined,'card database-source-preview');
- const draw=()=>{const source=sources.find(s=>s.name===choice.value);databaseUI.tables.set(state.current.id,source.name);preview.replaceChildren(el('h3',source.name),el('p',`전체 ${source.row_count}행 · 아래는 ${source.sample.length}행 샘플 (최대 ${source.sample_limit}행)`,'muted'),table(source.headers,source.sample.map(row=>source.headers.map(c=>databaseValue(row[c])))),detail('관측한 열과 키 선언',{columns:source.columns,primary_key:source.primary_key,foreign_keys:source.foreign_keys}),el('p','키와 외래키는 저장된 선언입니다. 업무 의미를 확인하거나 조인 실행을 승인한 결과가 아닙니다.','muted'));};
- choice.addEventListener('change',draw);root.append(field('미리볼 등록 표',choice),preview);draw();
- root.append(reviewedDocuments());
- root.append(detail('관계 선언 · 실행하지 않는 후보',state.current.draft.relationship_proposals||[]),el('p','데이터 정리에서 원문 문단과 선언된 외래키를 검토하고, 질문하기에서 형식화한 질의를 저장·승인·실행할 수 있습니다. 자연어 해석과 업무 판단은 자동 검증하지 않습니다.','callout'));
+ heading(root,'1단계 · 연결한 DB 확인','테이블을 선택하면 실제 등록 DB에서 최대 10행을 읽습니다. 미리보기는 LLM 호출·의미 승인·질문 실행이 아닙니다.');databaseSourceSummary(root);
+ const w=state.current,sources=w.draft.sources;if(!sources.length){root.append(el('p','등록 스냅샷에 표가 없습니다.','muted'));return;}
+ const layout=el('section',undefined,'database-browser'),list=el('nav',undefined,'database-table-list'),preview=el('article',undefined,'card database-source-preview');list.setAttribute('aria-label','연결한 DB의 테이블');layout.dataset.testid='database-table-browser';preview.setAttribute('aria-live','polite');
+ let active=databaseUI.tables.get(w.id)||sources[0].name;if(!sources.some(t=>t.name===active))active=sources[0].name;
+ const buttons=new Map();
+ async function draw(name){
+  const source=sources.find(t=>t.name===name);active=name;databaseUI.tables.set(w.id,name);for(const [key,b]of buttons)b.setAttribute('aria-current',key===name?'true':'false');
+  preview.replaceChildren(el('h3',source.name),el('p',`전체 ${source.row_count}행 · ${source.headers.length}개 열`,'muted'));
+  const result=el('div');result.dataset.testid='database-preview-rows';preview.append(result,detail('열·기본키·외래키 선언',{columns:source.columns,primary_key:source.primary_key,foreign_keys:source.foreign_keys}));
+  const cacheKey=[w.id,w.revision,w.draft.database.snapshot_sha256,name].join(':');
+  const present=data=>{if(active!==name||!result.isConnected)return;result.replaceChildren(el('p',`최대 ${data.sample_limit}행 미리보기 · 현재 ${data.sample.length}행 / 전체 ${data.row_count}행`,'muted'),table(data.columns.map(c=>c.name),data.sample.map(row=>data.columns.map(c=>databaseValue(row[c.name])))),el('p','제한된 표본입니다. 표시되지 않은 행이 없다는 뜻은 아닙니다. 긴 값·BLOB은 요약해서 표시합니다.','muted'));};
+  if(databaseUI.previews.has(cacheKey)){present(databaseUI.previews.get(cacheKey));return;}
+  result.append(el('p','DB 표본을 읽는 중…','muted'));
+  try{const data=await api({action:'database_preview',id:w.id,revision:w.revision,table:name});if(data.table!==name||data.snapshot_sha256!==w.draft.database.snapshot_sha256)throw Error('미리보기의 원본 버전이 선택한 DB와 다릅니다.');databaseUI.previews.set(cacheKey,data);present(data);}
+  catch(error){if(active!==name||!result.isConnected)return;result.replaceChildren(el('p',error.message||'DB 미리보기를 읽지 못했습니다.','callout'),button('미리보기 다시 읽기',()=>draw(name)));}
+ }
+ for(const source of sources){const b=button(source.name,()=>draw(source.name));b.append(el('small',`${source.row_count}행 · ${source.headers.length}개 열`));buttons.set(source.name,b);list.append(b);}
+ layout.append(list,preview);root.append(layout);draw(active);
+ const relationships=el('details',undefined,'card database-declared-relations');relationships.append(el('summary',`DB에 선언된 관계 · ${(w.draft.relationship_proposals||[]).length}개`),el('p','연결할 때 읽은 외래키 선언입니다. LLM이 새로 발견하거나 업무 관계로 승인한 결과가 아닙니다.','muted'),detail('원본 관계 선언',w.draft.relationship_proposals||[]));root.append(relationships);
+ databaseOnboarding(root);root.append(reviewedDocuments());
+ if(w.database_example?.id==='shop-sqlite-v1'){const legacy=el('details',undefined,'review-secondary');legacy.append(el('summary','기존 조회 도구로 진행하는 예제 · 선택 기능'));databaseLegacyExample(legacy);root.append(legacy);}
 }
 function renderDatabaseReview(root){
- databaseOnboarding(root);
+ heading(root,'3단계 · 의미 제안 검토·승인','원본 값과 제안 설명을 대조하고 필요한 항목만 승인하세요. 승인은 관계의 사실성이나 임의 SQL 실행을 보증하지 않습니다.');
  const latest=state.current.latest_extension;
  if(latest){const notice=el('section',undefined,'card proposal-receipt');notice.dataset.testid='latest-semantic-proposal';notice.append(el('h2',latest.origin==='observed_native_semantic_generation'?'생성한 의미 초안 · 원본과 비교':'가져온 의미 초안 · 원본과 비교'),el('p',`원본 열 ${latest.physical_columns}개 · 의미 용어/개념 ${latest.semantic_concepts}개 · 관계 기록 ${latest.relation_candidates}개 (선언 FK ${latest.declared_relations} · 의미 관계 ${latest.semantic_relations}) · 미지원 ${latest.unsupported}개`),el('p',latest.stale?'이 제안은 이전 자료 버전 기준입니다. 원래 결과와 현재 승인을 구분해서 확인하세요.':'결과는 자동 저장됐습니다. 원본 값·기존 승인·질문 조회는 아직 바꾸지 않았습니다. 아래 비교 표에서 필요한 열만 선택해 의미를 확인하세요.','muted'),button('원본 값과 제안 비교 표 열기',()=>task(()=>openSavedOperation(state.current.id,latest.operation_id)),'primary'));root.append(notice);const loaded=state.current.operations.find(o=>o.id===latest.operation_id&&!o.summary_only);if(loaded)root.append(operationCard(loaded));}
- databaseShapesPanel(root);
  appendReviewInventory(root);
+ const next=el('section',undefined,'card');next.append(el('h2','검토 후 질문하기'),button('DB 연결·NVIDIA 준비 상태 보기',()=>{if(!canLeave())return;state.tab='library';render();}));root.append(next);
+ databaseShapesPanel(root);
  const advanced=el('details',undefined,'review-secondary');advanced.append(el('summary','표 연결·조회 정의·문서 검토 · 고급 설정'),el('p','필드 승인 뒤 여러 표를 연결하거나 재사용할 조회를 정의할 때 사용합니다. 단순 원본 열 검토에는 필요하지 않습니다.','muted'));reviewedReviewPanel(advanced);root.append(advanced);extensionPanel(root,new Set(latest?[latest.operation_id]:[]));const reasoning=el('details',undefined,'review-secondary');reasoning.append(el('summary','RDF 규칙으로 분류 확인 · 선택 기능'));reasoningPanel(reasoning);root.append(reasoning);
 }
 const shapesUI=new Map();
@@ -657,7 +703,7 @@ function questionScopeOperation(op){
  card.append(button('동일 요청의 저장 기록 다시 열기',()=>task(()=>openSavedOperation(state.current.id,op.id))));return card;
 }
 function renderDatabaseQuestions(root){
- renderConversation(root,state.current.operations.filter(o=>o.kind==='question'));
+ renderConversation(root,state.current.operations.filter(o=>['question','native_question_reasoning'].includes(o.kind)));
  const tools=reviewedQuestionPanel('advanced-tools','고급 조회 도구',false);tools.dataset.testid='database-advanced-tools';
  tools.append(el('p','질의 정의 작성, 저장된 승인과 실행, 원본의 일치 값 조회를 열 수 있습니다. 도구를 여는 것만으로 실행하지 않습니다.','muted'));
  tools.addEventListener('input',updateAdvancedToolsLabel);tools.addEventListener('change',updateAdvancedToolsLabel);
@@ -951,32 +997,55 @@ function extensionResult(op){
  card.append(detail(`지원하지 않는 내용 ${p.unsupported.length}개 · 실행하지 않음`,p.unsupported),detail(`해결되지 않은 참조 ${p.unresolved_references.length}개`,p.unresolved_references),detail('원본 해시와 가져오기 기준',{raw_sha256:p.raw_sha256,base_workspace_digest:p.base_workspace_digest,source_hashes:p.source_hashes,producer_authenticated:p.producer_authenticated}),detail('전체 원본 문서 · 읽기 전용',p.raw_document));return card;
 }
 
+function proposalComparisonBinding(entry,sources,p,blocked){
+ const source=sources.find(s=>s.name===entry.source.file),columns=p.fields.filter(c=>c.kind==='column'&&c.source_payload.name===entry.source.column&&p.concepts.some(t=>t.kind==='table'&&t.id===c.parent_id&&t.source_payload.name===source?.name));
+ const column=columns.length===1?columns[0]:null,attributes=column?p.fields.filter(c=>c.kind==='column_attribute'&&c.source_payload.column_id===column.source_id&&c.source_payload.description):[];
+ const ambiguous=columns.length>1||(!column?.source_payload.description&&attributes.length>1),candidate=ambiguous?null:(column?.source_payload.description?column:attributes[0]||column);
+ const unsupported=candidate&&[candidate,column].some(c=>c&&p.unsupported.some(u=>u.path===c.source_path||u.path.startsWith(c.source_path+'.')));
+ const reason=blocked?'이전 버전 또는 읽기 전용 제안입니다. 현재 버전에서 가져온 제안을 사용하세요.':ambiguous?'후보가 여러 개입니다. 아래 전체 후보에서 연결할 원본을 직접 선택하세요.':!candidate?'연결할 제안 후보가 없습니다. 필드 목록에서 의미를 직접 검토하거나 제안을 다시 가져오세요.':unsupported?'지원하지 않는 제안 항목이 포함되어 있습니다. 아래 미지원 내역을 확인하세요.':'';
+ return {source,candidate,ambiguous,disabled:Boolean(reason),reason};
+}
 function proposalComparison(op,blocked,onChange=()=>{}){
  const p=op.result,box=el('section',undefined,'proposal-comparison');box.dataset.testid='proposal-comparison';
  const observed=state.current.latest_extension?.operation_id===op.id&&state.current.latest_extension.origin==='observed_native_semantic_generation';
  box.append(el('h3','원본 값 → 제안 → 검토할 의미 → 승인 후 사용'),el('p',observed?'실제 LLM 실행에서 가져온 초안입니다. 열 이름이 정확히 일치하는 후보를 나란히 놓았으며, 이 대응 자체가 사람의 승인은 아닙니다.':'외부 파일의 설명을 원본 옆에 표시합니다. 파일만으로 LLM 생성 여부나 설명의 정확성을 인증하지 않습니다.','muted'));
  const sources=state.current.draft.sources.filter(s=>s.kind==='database_table'),sourceChoice=select([['','모든 표'],...sources.map(s=>[s.name,s.name])],''),filter=input('');filter.type='search';filter.setAttribute('aria-label','비교할 원본 열 검색');
  const controls=el('div',undefined,'review-grid');controls.append(field('비교할 표',sourceChoice),field('원본 열 검색',filter));box.append(controls);
- const korean=state.current.proposal_korean?.[op.id]||{},list=el('div'),actions=el('div',undefined,'actions'),count=el('p',undefined,'muted');box.append(count,list,actions);let page=0;
+ const korean=state.current.proposal_korean?.[op.id]||{},list=el('div'),actions=el('div',undefined,'actions'),count=el('p',undefined,'muted'),bulk=el('div',undefined,'actions'),bulkStatus=el('p',undefined,'muted');bulkStatus.setAttribute('role','status');box.append(el('p','원본 표본이 NULL이거나 빈 값이어도 의미를 승인할 수 있습니다. 원본 값과 별도로, 연결 가능한 제안 후보가 필요하며, 설명은 비워 둔 채 승인할 수 있습니다.','muted'),count,bulk,bulkStatus,list,actions);let page=0;
  function draw(){
   list.replaceChildren();actions.replaceChildren();let rows=state.current.draft.entries.filter(e=>e.kind==='mapping'&&(!sourceChoice.value||e.source.file===sourceChoice.value)&&(`${e.source.file}.${e.source.column}`).toLocaleLowerCase().includes(filter.value.toLocaleLowerCase()));
   const max=Math.max(0,Math.ceil(rows.length/20)-1);page=Math.min(page,max);count.textContent=`원본 열 ${rows.length}개 · ${page+1}/${max+1}페이지 · 필요한 열만 선택하세요. 편집과 선택만으로는 서버에 승인되지 않습니다.`;
   const wrap=el('div',undefined,'table-wrap proposal-table-wrap');wrap.tabIndex=0;wrap.setAttribute('aria-label','원본과 의미 제안 비교 표 · 가로 스크롤 가능');const t=el('table',undefined,'proposal-table'),head=el('thead'),header=el('tr');
   for(const label of ['선택·원본 열','원본 값 · 최대 3행','제안한 설명','수정할 의미 · 현재 승인','승인 후 사용 범위']){const th=el('th',label);th.scope='col';header.append(th);}head.append(header);const body=el('tbody');t.append(head,body);wrap.append(t);list.append(wrap);
   for(const entry of rows.slice(page*20,page*20+20)){
-   const source=sources.find(s=>s.name===entry.source.file),columns=p.fields.filter(c=>c.kind==='column'&&c.source_payload.name===entry.source.column&&p.concepts.some(table=>table.kind==='table'&&table.id===c.parent_id&&table.source_payload.name===source?.name));
-   const column=columns.length===1?columns[0]:null,attributes=column?p.fields.filter(c=>c.kind==='column_attribute'&&c.source_payload.column_id===column.source_id&&c.source_payload.description):[],ambiguous=columns.length>1||(!column?.source_payload.description&&attributes.length>1),candidate=ambiguous?null:(column?.source_payload.description?column:attributes[0]||column);
-   const unsupported=candidate&&[candidate,column].some(c=>c&&p.unsupported.some(u=>u.path===c.source_path||u.path.startsWith(c.source_path+'.'))),disabled=blocked||!candidate||unsupported;
-   const row=el('tr'),identity=el('td'),check=input('','checkbox'),name=`${entry.source.file}.${entry.source.column}`;check.setAttribute('aria-label',name+' 의미 검토 선택');check.disabled=disabled;identity.append(check,el('strong',name));row.append(identity);
+   const {source,candidate,ambiguous,disabled:baseDisabled,reason:baseReason}=proposalComparisonBinding(entry,sources,p,blocked);
+   const bindingConflict=candidate&&[extensionUI.drafts.get(`${extensionKey(op)}:${candidate.id}`),extensionStaged(op).get(candidate.id)].some(d=>d?.entry_id&&d.entry_id!==entry.id),disabled=baseDisabled||Boolean(bindingConflict),reason=baseReason||(bindingConflict?'이 후보는 다른 원본 열에 연결해 검토 중입니다. 아래 전체 후보에서 기존 연결을 먼저 확인하세요.':'');
+   const row=el('tr'),identity=el('td'),check=input('','checkbox'),name=`${entry.source.file}.${entry.source.column}`;check.setAttribute('aria-label',name+' 의미 검토 선택');check.disabled=disabled;identity.append(check,el('strong',name));if(reason){check.title=reason;const why=el('p',reason,'muted');why.id=`proposal-reason-${entry.id}`;check.setAttribute('aria-describedby',why.id);identity.append(why);}row.append(identity);
    const samples=el('td');for(const sample of (source?.sample||[]).slice(0,3))samples.append(el('div',databaseValue(sample[entry.source.column])));row.append(samples);
    const proposal=el('td',candidate?.source_payload.description||(!candidate?'일치하는 설명 후보 없음':'설명 제안 없음'));if(ambiguous)proposal.append(el('p','후보가 중복되어 자동 연결하지 않았습니다. 아래 전체 후보에서 원본을 선택하세요.','muted'));if(candidate)proposal.append(detail('제안 위치·식별자',{candidate_id:candidate.id,source_path:candidate.source_path,raw_sha256:p.raw_sha256}));row.append(proposal);
    const editor=el('td'),meaning=el('textarea'),scope=select([['source_only','원본 열 조회에 사용'],...(state.current.mapping_targets||[]).filter(x=>x!=='source_only').map(x=>[x,x])],'source_only');meaning.rows=3;meaning.maxLength=4000;meaning.setAttribute('aria-label',name+' 검토할 의미');scope.setAttribute('aria-label',name+' 승인 후 사용 범위');
-   const key=candidate?`${extensionKey(op)}:${candidate.id}`:null,saved=key&&(extensionUI.drafts.get(key)||extensionStaged(op).get(candidate.id));const translation=candidate&&korean[candidate.id];meaning.value=saved?.interpretation??translation?.meaning_ko??candidate?.source_payload.description??'';meaning.lang='ko';meaning.placeholder='이 열의 의미와 적용 범위를 한국어로 작성하세요.';scope.value=saved?.target||'source_only';meaning.disabled=scope.disabled=disabled;check.checked=Boolean(candidate&&extensionStaged(op).has(candidate.id));
+   const key=candidate?`${extensionKey(op)}:${candidate.id}`:null,saved=key&&(extensionUI.drafts.get(key)||extensionStaged(op).get(candidate.id));const translation=candidate&&korean[candidate.id];meaning.value=saved?.interpretation??translation?.meaning_ko??candidate?.source_payload.description??'';meaning.lang='ko';meaning.placeholder='이 열의 의미와 적용 범위를 한국어로 작성하세요.';scope.value=saved?.target||'source_only';meaning.disabled=scope.disabled=disabled;check.checked=Boolean(candidate&&extensionStaged(op).get(candidate.id)?.entry_id===entry.id);
    if(translation){editor.append(el('p','한국어 번역 초안 · 기존 승인을 자동 변경하지 않습니다.','muted'));if(entry.interpretation)editor.append(detail('현재 승인 해석 원문',entry.interpretation));}editor.append(el('p',`현재: ${labels[entry.status]||entry.status} · ${translation?.current_meaning_ko||entry.interpretation||'의미 미검토'}`,'muted'),meaning);row.append(editor);const usage=el('td');usage.append(scope,el('p','열의 의미를 저장합니다. 주문 변경 허가·재고 최신성 확인·조회 정의 생성은 하지 않습니다.','muted'));row.append(usage);
    const value=()=>({candidate_id:candidate.id,entry_id:entry.id,target:scope.value,interpretation:meaning.value,note:'원본 값과 외부 제안을 비교해 검토',manual_binding:''});
-   function edit(){if(!candidate)return;if(check.checked&&[...extensionStaged(op).values()].some(v=>v.entry_id===entry.id&&v.candidate_id!==candidate.id)){check.checked=false;$('notice').textContent='같은 원본 열에 다른 후보가 이미 선택되어 있습니다. 기존 준비 목록을 먼저 확인하세요.';return;}extensionUI.drafts.set(key,value());if(check.checked&&meaning.value.trim())extensionStaged(op).set(candidate.id,value());else extensionStaged(op).delete(candidate.id);changed();updateSelection();onChange();}
-   check.addEventListener('change',()=>{if(check.checked&&!meaning.value.trim()){check.checked=false;$('notice').textContent='검토할 의미를 먼저 적어 주세요.';return;}edit();});meaning.addEventListener('input',edit);scope.addEventListener('change',edit);body.append(row);
+   function edit(){if(!candidate||disabled)return;if([extensionUI.drafts.get(key),extensionStaged(op).get(candidate.id)].some(d=>d?.entry_id&&d.entry_id!==entry.id)){check.checked=false;check.disabled=true;const reason='이 후보는 다른 원본 열에 연결해 검토 중입니다. 아래 전체 후보에서 기존 연결을 먼저 확인하세요.';check.title=reason;identity.append(el('p',reason,'muted'));$('notice').textContent=reason;return;}if(check.checked&&[...extensionStaged(op).values()].some(v=>v.entry_id===entry.id&&v.candidate_id!==candidate.id)){check.checked=false;$('notice').textContent='같은 원본 열에 다른 후보가 이미 선택되어 있습니다. 기존 준비 목록을 먼저 확인하세요.';return;}extensionUI.drafts.set(key,value());if(check.checked)extensionStaged(op).set(candidate.id,value());else extensionStaged(op).delete(candidate.id);changed();updateSelection();onChange();}
+   check.addEventListener('change',edit);meaning.addEventListener('input',edit);scope.addEventListener('change',edit);body.append(row);
   }
+  bulk.replaceChildren();
+  const chooseAll=button('필터 결과 전체 선택',()=>{
+   let added=0,empty=0,unavailable=0,conflicts=0;
+   for(const entry of rows){
+    const {candidate,disabled}=proposalComparisonBinding(entry,sources,p,blocked);if(disabled){unavailable++;continue;}
+    const key=`${extensionKey(op)}:${candidate.id}`,saved=extensionUI.drafts.get(key)||extensionStaged(op).get(candidate.id),translation=korean[candidate.id];
+    if(saved?.entry_id&&saved.entry_id!==entry.id||extensionStaged(op).has(candidate.id)&&extensionStaged(op).get(candidate.id).entry_id!==entry.id){conflicts++;continue;}
+    const interpretation=saved?.interpretation??translation?.meaning_ko??candidate.source_payload.description??'';
+    if(!interpretation.trim())empty++;
+    if([...extensionStaged(op).values()].some(v=>v.entry_id===entry.id&&v.candidate_id!==candidate.id)){conflicts++;continue;}
+    extensionStaged(op).set(candidate.id,{candidate_id:candidate.id,entry_id:entry.id,target:saved?.target||'source_only',interpretation,note:saved?.note||'원본 값과 외부 제안을 비교해 검토',manual_binding:saved?.manual_binding||''});added++;
+   }
+   changed();draw();onChange();bulkStatus.textContent=`필터 결과 ${rows.length}개 중 ${added}개 선택 · 설명 없이 선택 ${empty}개 · 선택 불가 ${unavailable}개 · 기존 연결 충돌 ${conflicts}개. 아직 승인하지 않았습니다.`;
+  });chooseAll.dataset.testid='comparison-select-all';chooseAll.disabled=blocked||!rows.length;
+  const clearAll=button('필터 결과 선택 해제',()=>{const ids=new Set(rows.map(e=>e.id));for(const [id,d] of extensionStaged(op))if(ids.has(d.entry_id)){extensionUI.drafts.set(`${extensionKey(op)}:${id}`,{...d});extensionStaged(op).delete(id);}changed();draw();onChange();bulkStatus.textContent='현재 필터 결과의 선택을 해제했습니다. 작성한 설명은 유지합니다.';});clearAll.dataset.testid='comparison-clear-all';clearAll.disabled=blocked||!rows.length;
+  bulk.append(chooseAll,clearAll,el('span','모든 페이지의 필터 결과에 적용 · 선택 후 승인 미리보기에서 확인','muted'));
   const previous=button('이전 원본 열',()=>{page--;draw();}),next=button('다음 원본 열',()=>{page++;draw();});previous.disabled=page===0;next.disabled=page===max;actions.append(previous,next);
   const translate=button('표시된 열 설명을 한국어로 번역 · 유료',()=>task(async()=>{if(state.edited||extensionVolatile()){throw Error('작성 중인 입력을 먼저 저장하거나 정리한 뒤 번역하세요.');}const entries=rows.slice(page*20,page*20+20),ids=p.fields.filter(c=>c.kind==='column'&&c.source_payload.description&&entries.some(e=>c.source_payload.name===e.source.column&&p.concepts.some(t=>t.kind==='table'&&t.id===c.parent_id&&t.source_payload.name===e.source.file))).map(c=>c.id);if(!ids.length)throw Error('번역할 물리 열 설명이 없습니다.');await extensionSend({action:'extension_localize',id:state.current.id,revision:state.current.revision,request_key:crypto.randomUUID(),operation_id:op.id,candidate_ids:ids});}));translate.dataset.testid='proposal-korean';translate.disabled=!mutable()||!state.current.proposal_translation_enabled;actions.append(translate);updateSelection();
  }
@@ -1016,9 +1085,9 @@ function extensionEditor(op,c,blocked,onStage){
  const value=()=>({candidate_id:c.id,entry_id:source.value,target:target.value,interpretation:meaning.value,note:note.value,manual_binding:binding.value});
  const preview=()=>{evidence.replaceChildren();const e=entries.find(e=>e.id===source.value);if(!e)return;const s=state.current.draft.sources.find(s=>s.name===e.source.file);const rows=s.kind==='database_table'?s.sample:s.rows,total=s.kind==='database_table'?s.row_count:s.rows.length;evidence.append(el('p',`실제 저장한 원본 예시 · ${Math.min(3,rows.length)}행 샘플 / 전체 ${total}행`,'muted'),table(['원본 값'],rows.slice(0,3).map(r=>[databaseValue(r[e.source.column])])),el('p',`현재 결정: ${labels[e.status]} · ${e.target||'미정'} · ${e.interpretation||'해석 없음'}`,'muted'),detail('선택한 원본 해시',s.sha256));};
  source.addEventListener('change',preview);preview();
- box.append(el('p','외부 설명을 원본 값과 대조한 뒤 수정하세요. 이름이 다른 원본에 연결하려면 그 이유를 적어야 합니다.','muted'),field('연결할 실제 원본 열',source),evidence,field('조회 대상 필드',target),field('사람이 검토한 의미 · 필수',meaning),field('이름이 다른 원본을 선택한 이유',binding),field('검토 메모',note),error);
+ box.append(el('p','외부 설명을 원본 값과 대조한 뒤 수정하세요. 이름이 다른 원본에 연결하려면 그 이유를 적어야 합니다.','muted'),field('연결할 실제 원본 열',source),evidence,field('조회 대상 필드',target),field('사람이 검토한 의미 · 선택 입력',meaning),field('이름이 다른 원본을 선택한 이유',binding),field('검토 메모',note),error);
  const stage=button('이 필드를 승인 준비 목록에 담기',()=>{
-  error.hidden=true;const d=value();if(!d.entry_id||!d.interpretation.trim()){error.textContent='원본 열을 선택하고 검토한 의미를 적어 주세요.';error.hidden=false;return;}
+  error.hidden=true;const d=value();if(!d.entry_id){error.textContent='원본 열을 선택해 주세요.';error.hidden=false;return;}
   if([...extensionStaged(op).values()].some(v=>v.entry_id===d.entry_id&&v.candidate_id!==c.id)){error.textContent='같은 원본 열이 이미 승인 준비 목록에 있습니다. 목록을 비운 뒤 연결을 다시 선택하세요.';error.hidden=false;return;}
   extensionStaged(op).set(c.id,d);extensionUI.drafts.delete(key);changed();onStage();$('notice').textContent='승인 준비 목록에 담았습니다. 아래에서 선택한 필드를 함께 확인하고 승인하세요.';
  });stage.disabled=blocked;
@@ -1029,7 +1098,7 @@ function extensionApprovalPreview(op,decisions){
  if(state.edits.size||state.policies.size){$('error').hidden=false;$('error').textContent='기존 필드·정책의 미저장 검토를 먼저 저장하거나 정리하세요. 확장 승인은 새 버전을 만듭니다.';return;}
  const dialog=el('dialog',undefined,'approval-preview');dialog.setAttribute('aria-labelledby','extension-approval-title');const title=el('h2','선택한 외부 필드 연결 승인');title.id='extension-approval-title';
  const entries=state.current.draft.entries;dialog.append(title,el('p','아래 연결과 해석을 사람이 승인합니다. 기존 결정을 바꾸며 모든 선택을 한 새 버전에 저장합니다. 외부 원본은 변경하지 않습니다. 나머지 후보는 새 버전에서 다시 가져와야 합니다.','callout'));
- for(const d of decisions){const e=entries.find(e=>e.id===d.entry_id),comparison=el('section',undefined,'extension-approval-comparison');comparison.append(el('h3',`${e.source.file} · ${e.source.column}`),kv({'현재 결정':`${labels[e.status]} · ${e.target}`,'현재 의미':e.interpretation||'기록 없음','승인할 대상':d.target,'승인할 의미':d.interpretation,'실행 범위':d.target==='source_only'?'승인한 원본 열의 정확한 값 조회':'선택한 대상의 기존 실행 범위','외부 제안 실행 기록':op.id}));dialog.append(comparison);}
+ for(const d of decisions){const e=entries.find(e=>e.id===d.entry_id),comparison=el('section',undefined,'extension-approval-comparison');comparison.append(el('h3',`${e.source.file} · ${e.source.column}`),kv({'현재 결정':`${labels[e.status]} · ${e.target}`,'현재 의미':e.interpretation||'기록 없음','승인할 대상':d.target,'승인할 의미':d.interpretation||'설명 없이 승인','실행 범위':d.target==='source_only'?'승인한 원본 열의 정확한 값 조회':'선택한 대상의 기존 실행 범위','외부 제안 실행 기록':op.id}));dialog.append(comparison);}
  dialog.append(button('취소',()=>dialog.close()),button(`${decisions.length}개 필드 한 번에 승인`,()=>{dialog.close();task(()=>extensionSend({action:'extension_review_batch',id:state.current.id,revision:state.current.revision,request_key:crypto.randomUUID(),operation_id:op.id,decisions}));},'primary'));
  const opener=document.activeElement;dialog.addEventListener('close',()=>{dialog.remove();opener?.focus();});document.body.append(dialog);dialog.showModal();
 }
@@ -1227,8 +1296,8 @@ function previewDecisions(decisions){
   const source=state.current.draft.sources.find(s=>s.name===entry.source.file),control=targetControl({...entry,target:d.target});
   const targetLabel=control.selectedOptions?.[0]?.textContent||d.target||'선택 필요';
   box.append(el('h3',entry.source.file+' · '+entry.source.column),kv({'승인할 연결':targetLabel,'저장할 업무 의미':d.interpretation||'입력하지 않음','메모':d.note||'없음'}));
-  if(!d.target||(d.target==='source_only'&&!d.interpretation.trim())){
-   invalid=true;box.append(el('p',!d.target?'연결할 필드를 선택하거나 원본 조회 용도를 지정하세요.':'원본 조회에 사용할 필드의 업무 의미를 입력하세요.','callout'));
+  if(!d.target){
+   invalid=true;box.append(el('p','연결할 필드를 선택하거나 원본 조회 용도를 지정하세요.','callout'));
   }
   if(source)box.append(el('p','원본의 첫 3개 레코드 · 전체 값 검증은 아닙니다.','muted'),table(['원본 위치','원본 값'],(source.rows||source.sample||[]).slice(0,3).map((r,i)=>[source.locations?.[i]?source.locations[i].line_start+'–'+source.locations[i].line_end:'표본 '+(i+1),databaseValue(r[entry.source.column])])));
   if(entry.extraction?.source_evidence)box.append(proposalEvidence(entry));
@@ -1403,28 +1472,31 @@ function taskPreparationGuide(){
  return guide;
 }
 function questionForm(){
- const box=el('article',undefined,'card question-composer'),info=state.current.model_questions||{};box.dataset.composerWorkspace=state.current.id;
- box.setAttribute('aria-label','메시지 작성');if(!info.enabled)box.append(el('p','현재 질문 모델이 꺼져 있습니다. 저장된 대화와 직접 조회 도구를 확인할 수 있습니다.','muted'));
+ const box=el('article',undefined,'card question-composer'),info=state.current.model_questions||{},native=state.current.native_questions||{};
+ state.questionEngines??=new Map();const engine=select([['fixed','기존 조회 도구'],['auto-ontology','auto-ontology 사용 · 의미 검색 → SQL 조회']],state.questionEngines.get(state.current.id)||'fixed');engine.setAttribute('aria-label','질문 실행기');engine.querySelector('[value=auto-ontology]').disabled=!native.enabled;engine.disabled=!mutable();engine.addEventListener('change',()=>{state.questionEngines.set(state.current.id,engine.value);render();});const enabled=engine.value==='auto-ontology'?native.enabled:info.enabled;box.dataset.composerWorkspace=state.current.id;
+ box.setAttribute('aria-label','메시지 작성');if(!enabled)box.append(el('p','선택한 실행기가 비활성 상태입니다. 저장된 대화와 직접 조회 도구를 확인할 수 있습니다.','muted'));
  const question=el('textarea');question.maxLength=6000;question.rows=2;question.placeholder='이 저장소에 어떤 자료가 있나요? 또는 확인할 대상과 조건을 적어주세요';question.setAttribute('aria-label','자료에 대한 질문');
  const draftKey='operations-question-draft-'+state.current.id;question.value=state.chatPending?.workspace===state.current.id?'':recalled(draftKey)||'';
  const cursor=state.questionCursors?.get(state.current.id);if(cursor?.value===question.value){question.setSelectionRange(cursor.start,cursor.end,cursor.direction);question.scrollTop=cursor.scroll;}
  question.addEventListener('input',()=>remember(draftKey,question.value));
  const run=button('질문 보내기',()=>{
   if(!question.value.trim())return;
-  if(window.confirm('질문과 조회에 필요한 식별자·근거를 외부 모델에 보냅니다. 공유 예산에서 질문에 따라 최대 4회 호출하며 자동 재시도하지 않습니다. 진행할까요?'))askQuestion(question.value,crypto.randomUUID());
- },'primary');submissionControl(run,!mutable()||!info.enabled);question.disabled=!mutable();
+  if(window.confirm(engine.value==='auto-ontology'?'등록한 DB 스냅샷 전체의 스키마·검색 근거와 질문을 외부 모델에 보냅니다. NVIDIA가 SQL을 생성·검사하고 읽기 전용으로 조회합니다. 여러 번 호출할 수 있으며 기존 캠페인 한도를 사용합니다. 자동 재시도·실행기 전환은 하지 않습니다. 진행할까요?':'질문과 조회에 필요한 식별자·근거를 외부 모델에 보냅니다. 공유 예산에서 질문에 따라 최대 4회 호출하며 자동 재시도하지 않습니다. 진행할까요?'))askQuestion(question.value,crypto.randomUUID(),state.current.revision,engine.value);
+ },'primary');submissionControl(run,!mutable()||!enabled);question.disabled=!mutable();
  question.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing){event.preventDefault();if(!run.disabled)run.click();}});
- box.append(field('메시지',question));
+ const engineField=field('질문 실행기',engine);engineField.className='chat-engine-control';box.append(engineField);if(isDatabaseWorkspace()){const note=el('details',undefined,'question-scope');note.append(el('summary','NVIDIA 의미 모델 연결 상태'),el('p',native.notice||'NVIDIA 질문 실행기가 연결되지 않았습니다.','muted'));if(native.apply_enabled){const apply=button('승인한 필드 설명을 검색에 반영',()=>{if(window.confirm('현재 버전에서 승인한 필드 설명만 새 의미 모델에 반영하고 임베딩합니다. 유료 호출이 생길 수 있습니다. 관계·계산식·조회 권한을 승인하는 작업은 아닙니다. 진행할까요?'))task(()=>reviewedSubmit('native_apply',{}));});submissionControl(apply,!mutable());note.append(apply);}box.append(note);}box.append(field('메시지',question));
  const examples=el('div',undefined,'question-examples');examples.setAttribute('aria-label','질문 예시 · 입력만 합니다');
  for(const [title,text] of [['자료 개요','이 저장소에 어떤 자료가 있는지 구조와 샘플을 살펴보고 설명해 주세요.'],['가능한 질문','이 저장소에서 지금 답할 수 있는 질문과 추가 검토가 필요한 질문을 알려 주세요.'],['검토 대기','아직 검토하거나 승인해야 할 항목과 그 이유를 알려 주세요.']]){
   const example=button(title,()=>{if(question.value.trim()&&question.value!==text&&!window.confirm('작성 중인 질문을 이 예시로 바꿀까요?'))return;question.value=text;remember(draftKey,text);question.focus();question.setSelectionRange(text.length,text.length);});example.disabled=!mutable();examples.append(example);
  }
- const composerActions=el('div',undefined,'chat-composer-actions');composerActions.append(el('span','Enter 전송 · Shift+Enter 줄바꿈','muted'),run);box.prepend(examples);box.append(composerActions,el('p',`질문마다 독립 실행 · 이전 대화는 모델에 자동 전달되지 않습니다.${info.enabled?' · '+info.model:''}`,'chat-composer-note'));const scope=el('details',undefined,'question-scope');scope.append(el('summary','자료 탐색과 업무 조회의 범위'),el('p','자료 구조·샘플·검토 상태는 승인 전에도 탐색할 수 있습니다. 탐색 결과가 업무 조회의 승인이나 원본의 사실성·완전성 확인을 뜻하지는 않습니다.','muted'),el('p',isDatabaseWorkspace()?'모델이 한 번에 최대 4개, 전체 최대 8개의 탐색·승인한 열의 조건 조회·승인된 질의를 선택합니다. SQL이나 새 질의를 만들지 않습니다. 질문 해석과 답변의 정확성은 별도 검토가 필요합니다.':'승인한 필드로 원본을 조회하거나 지원하는 고정 검토를 실행합니다. 주문·환불 등의 업무 처리는 수행하지 않습니다.','muted'));box.append(scope);if(!isDatabaseWorkspace())box.append(taskPreparationGuide());return box;
+ const composerActions=el('div',undefined,'chat-composer-actions');composerActions.append(el('span','Enter 전송 · Shift+Enter 줄바꿈','muted'),run);box.prepend(examples);box.append(composerActions,el('p',`질문마다 독립 실행 · 이전 대화는 모델에 자동 전달되지 않습니다.${engine.value==='auto-ontology'?' · NVIDIA 실제 질문 경로':info.enabled?' · '+info.model:''}`,'chat-composer-note'));const scope=el('details',undefined,'question-scope');scope.append(el('summary','자료 탐색과 업무 조회의 범위'),el('p','자료 구조·샘플·검토 상태는 승인 전에도 탐색할 수 있습니다. 탐색 결과가 업무 조회의 승인이나 원본의 사실성·완전성 확인을 뜻하지는 않습니다.','muted'),el('p',isDatabaseWorkspace()?(engine.value==='auto-ontology'?'질문마다 의미 검색과 SQL 생성·검사·읽기 전용 조회를 실행합니다. SQL 실행은 질문 해석이나 답변의 정확성을 보증하지 않습니다.':'모델이 한 번에 최대 4개, 전체 최대 8개의 탐색·승인한 열의 조건 조회·승인된 질의를 선택합니다. SQL이나 새 질의를 만들지 않습니다. 질문 해석과 답변의 정확성은 별도 검토가 필요합니다.'):'승인한 필드로 원본을 조회하거나 지원하는 고정 검토를 실행합니다. 주문·환불 등의 업무 처리는 수행하지 않습니다.','muted'));box.append(scope);if(!isDatabaseWorkspace())box.append(taskPreparationGuide());return box;
 }
 function operationProgressText(p){
  const terminal={completed:'실행 완료 · 저장된 결과 확인 중',failed:'실행 실패 · 저장된 기록 확인 중',cancelled:'실행 취소됨 · 저장된 기록 확인 중',interrupted:'서버 중단으로 실행이 끝났습니다. 저장된 기록을 확인하세요. 자동으로 다시 호출하지 않습니다.'};
  if(Object.hasOwn(terminal,p.state))return cancellableExecutionKinds.has(p.kind)?({completed:'실행 완료 · 저장된 결과를 확인하세요.',failed:'실행 실패 · 저장된 오류와 남은 근거를 확인하세요.',cancelled:'실행 중지됨 · 저장된 기록과 부분 근거를 확인하세요.',interrupted:'실행 중단 · 저장된 기록을 확인하세요. 자동으로 다시 실행하지 않습니다.'})[p.state]:terminal[p.state];
  if(cancellableExecutionKinds.has(p.kind)){
+  if(['native_apply','native_meaning_application'].includes(p.kind))return p.cancel_requested?'인덱싱 중지 요청됨 · 이미 반영된 부분과 비용은 기록에 남습니다.':'승인한 필드 설명을 검색 인덱스에 반영 중입니다.';
+  if(p.kind==='native_question_reasoning')return p.cancel_requested?'규칙 검토 중지 요청됨 · 원래 답변은 유지합니다.':'선택한 SQL 결과와 선언한 규칙을 검토 중입니다. 새 답변은 생성하지 않습니다.';
   if(p.cancel_requested)return '중지 요청됨 · 서버가 실행을 멈추고 기록을 저장할 때까지 기다립니다. 완료와 중지가 겹치면 실제 종료 상태를 표시합니다.';
   if(p.state==='not_recorded')return '서버 접수 대기 중 · 같은 요청의 상태를 확인하고 있습니다.';
   return `${p.kind==='database_query_execute'?'승인된 질의':'로컬 OO 추론'} 처리 중 · 원본 준비 단계는 즉시 멈추지 않을 수 있습니다.`;
@@ -1432,7 +1504,7 @@ function operationProgressText(p){
  if(p.cancel_requested)return '취소 요청됨 · 진행 중인 응답을 기다립니다. 이미 시작한 호출은 과금될 수 있습니다.';
  if(p.state==='not_recorded')return '서버 접수 기록을 기다리는 중';
  if(p.kind==='model_suggestions')return '초안 생성 처리 중 · 완료 여부를 확인하고 있습니다. 승인 내용은 바뀌지 않습니다.';
- const phases={planning:'질문 해석 · 조회 선택 중',exploring:'저장소 구조·샘플·검토 상태 탐색 중',replanning:'탐색 근거를 바탕으로 다음 조회 선택 중',retrieving:'선택한 도구로 근거 조회 중',answering:'조회 근거로 답변 작성 중',completed:'답변 저장 중'};
+ const phases={native_pipeline:'NVIDIA 의미 검색 · SQL 생성·검사·조회 중',indexing_reviewed_meanings:'승인한 필드 설명을 검색에 반영 중',planning:'질문 해석 · 조회 선택 중',exploring:'저장소 구조·샘플·검토 상태 탐색 중',replanning:'탐색 근거를 바탕으로 다음 조회 선택 중',retrieving:'선택한 도구로 근거 조회 중',answering:'조회 근거로 답변 작성 중',completed:'답변 저장 중'};
  return `${Object.hasOwn(phases,p.phase)?phases[p.phase]:'실행 접수 · 자료 버전 준비 중'} · 조회 완료 ${p.tools_completed||0}개 / 실패 ${p.tools_failed||0}개`;
 }
 function setQuestionProgressMessage(message){$('notice').textContent=message;const live=document.querySelector('.chat-live-label');if(live)live.textContent=message;}
@@ -1444,18 +1516,18 @@ function watchQuestionProgress(id,requestKey,kind=null){
  const poll=async()=>{try{const raw=await api({action:'progress',id,request_key:requestKey}),p={...raw,kind:raw.kind||kind};if(stopped)return;update(p);cancel.disabled=p.state!=='running'||p.cancel_requested;if(cancellableExecutionKinds.has(kind))cancel.textContent=p.cancel_requested?'중지 요청됨':'실행 중지 요청';setQuestionProgressMessage(operationProgressText(p));}catch{if(!stopped)setQuestionProgressMessage('진행 상태를 확인하지 못했습니다. 실행 결과를 기다리고 있으며 다시 요청하지 않습니다.');}finally{if(!stopped)timer=setTimeout(poll,800);}};
  timer=setTimeout(poll,200);return ()=>{stopped=true;clearTimeout(timer);cancel.remove();if(state.foregroundRequest?.requestKey===requestKey){state.foregroundRequest=null;renderRecovery();}};
 }
-async function askQuestion(question,requestKey,revision=state.current.revision){
+async function askQuestion(question,requestKey,revision=state.current.revision,engine='fixed'){
  if(!canLeave())return;
  state.chatPending={workspace:state.current.id,question,revision,requestKey};render();
  await task(async()=>{
   const key='operations-request-'+state.current.id,pending=recalled(key);
   assertRequestAllowed(key,requestKey);
-  if(!pending)remember(key,JSON.stringify({question,request_key:requestKey,revision}));
+  if(!pending)remember(key,JSON.stringify({question,request_key:requestKey,revision,...(engine==='auto-ontology'?{engine}:{})}));
   collectRecovery(state.current.id);renderRecovery();
   $('notice').textContent='질문을 처리하고 있습니다. 완료 전에는 자동으로 다시 보내지 않습니다.';
   const stopProgress=watchQuestionProgress(state.current.id,requestKey);
   try{
-   const result=await api({action:'ask',id:state.current.id,revision,request_key:requestKey,question});
+   const result=await api({action:'ask',id:state.current.id,revision,request_key:requestKey,question,...(engine==='auto-ontology'?{engine}:{})});
    stopProgress();
    resolveSubmitted(key,requestKey,result.operation);
    const draftKey='operations-question-draft-'+state.current.id;
@@ -1633,6 +1705,85 @@ function questionEvidenceGraph(op,evidenceTargets){
 }
 
 
+function nativeAnswerText(answer){return typeof answer==='string'?answer:typeof answer?.response==='string'?answer.response:JSON.stringify(answer,null,2);}
+// Show only the final submission's observed rows, never an exploratory SELECT.
+function nativeResultTableData(result){
+ if(!['executed_rows','executed_empty'].includes(result.native_status))return null;
+ const answer=result.answer,payload=answer?.sql_response_from_db;
+ if(typeof answer?.sql_code!=='string'||!Array.isArray(payload)||payload.length!==1||typeof payload[0]!=='string'||payload[0].length>1048576)return null;
+ const normalized=sql=>typeof sql==='string'?sql.replace(/\s+/g,' ').trim():'';
+ const execution=[...(result.sql_executions||[])].reverse().find(q=>q.status==='returned'&&normalized(q.sql)===normalized(answer.sql_code)&&q.records_json===payload[0]);
+ if(!execution)return null;
+ let rows;try{rows=JSON.parse(payload[0]);}catch{return null;}
+ const columns=execution.result_columns;
+ if(!Array.isArray(rows)||execution.row_count!==rows.length||!Array.isArray(columns)||!columns.length||columns.length>30||new Set(columns).size!==columns.length||columns.some(c=>typeof c!=='string')||rows.some(r=>!r||Array.isArray(r)||typeof r!=='object'||Object.keys(r).length!==columns.length||columns.some(c=>!Object.hasOwn(r,c)||r[c]!==null&&typeof r[c]==='object')))return null;
+ // Do not silently round large integer identifiers in the browser.
+ if(rows.some(r=>columns.some(c=>typeof r[c]==='number'&&(!Number.isFinite(r[c])||(Number.isInteger(r[c])&&!Number.isSafeInteger(r[c]))))))return null;
+ return {columns,rows:rows.slice(0,100),total:rows.length};
+}
+function nativeResultTable(result){
+ const data=nativeResultTableData(result),box=el('section',undefined,'native-result-table');
+ if(!data){if(['executed_rows','executed_empty'].includes(result.native_status))box.append(el('p','최종 SQL과 연결되는 표를 표시하지 못했습니다. 실행 상세의 원본 반환 값을 확인하세요.','muted'));return box;}
+ box.append(el('p',`최종 SQL 조회 결과 ${data.total}행${data.total>data.rows.length?' · 앞의 '+data.rows.length+'행 표시 · 전체 값은 실행 상세에서 확인':''}`,'muted'));
+ if(data.rows.length)box.append(table(data.columns,data.rows.map(r=>data.columns.map(c=>r[c]===null?'NULL':typeof r[c]==='object'?JSON.stringify(r[c]):r[c]))));
+ else box.append(el('p','조회한 조건에 맞는 행이 없습니다. 자료 전체에 해당 사실이 없다는 뜻은 아닙니다.','muted'));
+ return box;
+}
+function nativeReasoningResult(op){
+ const r=op.result||{},card=el('article',undefined,'card native-rule-result');card.dataset.nativeReview=op.id;
+ card.append(el('h3','선택한 조회 결과의 규칙 검토'),badge(op.state));
+ if(op.summary_only){card.append(button('저장된 규칙 검토 불러오기',()=>task(()=>openSavedOperation(state.current.id,op.id))));return card;}
+ if(op.error)card.append(operationError(op.error));
+ card.append(kv({'검토 범위':'저장된 SQL 결과 행과 사용자가 선언한 매핑·공리','상태':r.phase||op.state,'원래 답변 수정':r.original_answer_modified===false?'없음':'미확인','프로파일':r.profile||op.request?.profile||'미확인','업무 Python·SHACL':'적용할 공통 업무 정책 없음 · 미검사','독립 증명서 검증':r.certificate_verification||'미실행'}));
+ const statements=r.derived_statements||[];if(statements.length)card.append(table(['추가된 문장','용도'],statements.slice(0,100).map(v=>[v.triple,v.classification==='query_row_classification'?'선택 결과 행의 분류':'기타 도출 문장'])));
+ card.append(el('p','원본 객체의 사실성·조회 완전성·답변 정확도를 판정하지 않습니다. OWL-RL 프로파일을 선택해도 현재 입력 공리는 제한된 RDFS 범위만 지원합니다.','muted'),detail('입력 매핑·규칙',op.request),detail('선택 결과·원본 지문·검토 영수증',r));return card;
+}
+function nativeReasoningPanel(op){
+ const r=op.result||{},w=state.current,panel=el('details',undefined,'native-rule-panel');panel.dataset.nativeRulePanel=op.id;panel.append(el('summary','선택한 SQL 결과의 규칙 검토 · 선택 사항'));
+ panel.append(el('p','원래 답변을 보존하고, 선택한 조회 결과에만 명시한 매핑과 규칙을 적용합니다. 기본 예제는 결과 행을 Observation으로 분류할 뿐 업무 오류를 검사하지 않습니다.','muted'));
+ const disabled=!mutable()||op.state!=='completed'||op.revision!==w.revision||!w.native_questions?.enabled||!w.local_reasoning?.enabled||r.meaning_application!==w.native_questions.meaning_application;
+ if(disabled)panel.append(el('p','현재 자료·의미 모델과 일치하는 완료 기록 및 로컬 추론기 연결이 필요합니다. 과거 답변은 유지하며 새 조회로 바꾸지 않습니다.','muted'));
+ const executions=r.sql_executions||[],available=executions.map((q,i)=>[q,i]).filter(([q])=>q.status==='returned'&&typeof q.records_json==='string'&&Array.isArray(q.result_columns));
+ if(!available.length){panel.append(el('p','검토할 반환 결과가 없습니다.','muted'));return panel;}
+ const key=reviewedKey()+':native-review:'+op.id;let saved=reviewedUI.forms.get(key);
+ if(!saved){
+  const final=available.filter(([q])=>r.answer?.sql_response_from_db?.[0]===q.records_json).at(-1)||available[0];
+  saved={execution_index:final[1],row_class_iri:'urn:factory-lab:semantics:Row',ontology:'<urn:factory-lab:semantics:Row> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <urn:factory-lab:semantics:Observation> .',profile:'rdfs',columns:{}};reviewedUI.forms.set(key,saved);
+ }
+ const execution=executions[saved.execution_index],pick=el('select');pick.setAttribute('aria-label','검토할 SQL 조회');for(const [q,i] of available){const option=el('option',`조회 ${i+1} · ${q.row_count}행`);option.value=String(i);pick.append(option);}pick.value=String(saved.execution_index);pick.addEventListener('change',()=>{saved.execution_index=Number(pick.value);render();});panel.append(field('검토할 SQL 조회',pick),detail('선택한 SQL',execution.sql));
+ let rows;try{rows=JSON.parse(execution.records_json);}catch{rows=[];}
+ const controls=[];for(const [i,name] of execution.result_columns.entries()){
+  const values=Array.isArray(rows)?rows.map(row=>row?.[name]).filter(value=>value!==null):[];
+  const integer=values.length>0&&values.every(value=>Number.isSafeInteger(value)),text=values.length>0&&values.every(value=>typeof value==='string');
+  const ck=saved.execution_index+':'+name;const mapping=saved.columns[ck]||{enabled:integer||text,predicate:'urn:factory-lab:semantics:field'+i,datatype:integer?'integer':'text'};saved.columns[ck]=mapping;
+  const use=el('input');use.type='checkbox';use.checked=mapping.enabled;use.setAttribute('aria-label',name+' 검토에 포함');use.addEventListener('change',()=>mapping.enabled=use.checked);
+  const type=el('select');type.setAttribute('aria-label',name+' 값 유형');for(const [value,label] of [['text','텍스트'],['integer','정수']]){const option=el('option',label);option.value=value;type.append(option);}type.value=mapping.datatype;type.addEventListener('change',()=>mapping.datatype=type.value);
+  const predicate=el('input');predicate.value=mapping.predicate;predicate.setAttribute('aria-label',name+' 검토 속성 URI');predicate.addEventListener('input',()=>mapping.predicate=predicate.value);
+  const line=el('div',undefined,'native-rule-column');line.append(el('strong',name),field('검토에 포함',use),field('값 유형',type),field('검토 속성 URI',predicate));panel.append(line);controls.push([name,mapping]);
+ }
+ const rowClass=el('input');rowClass.value=saved.row_class_iri;rowClass.setAttribute('aria-label','결과 행의 분류 URI');rowClass.addEventListener('input',()=>saved.row_class_iri=rowClass.value);
+ const ontology=el('textarea');ontology.value=saved.ontology;ontology.rows=4;ontology.setAttribute('aria-label','선택 결과에 적용할 RDFS 공리');ontology.addEventListener('input',()=>saved.ontology=ontology.value);
+ const profile=el('select');profile.setAttribute('aria-label','선택 결과 검토 프로파일');for(const value of ['rdfs','owl-rl']){const option=el('option',value);option.value=value;profile.append(option);}profile.value=saved.profile;profile.addEventListener('change',()=>saved.profile=profile.value);
+ panel.append(field('결과 행의 분류 URI',rowClass),field('선택 결과에 적용할 RDFS 공리',ontology),field('프로파일 · 입력 공리 범위는 RDFS',profile));
+ const run=button('이 매핑과 규칙으로 별도 검토',()=>task(async()=>{
+  const columns=controls.filter(([,mapping])=>mapping.enabled).map(([name,mapping])=>({output_name:name,predicate_iri:mapping.predicate,datatype:mapping.datatype}));if(!columns.length)throw Error('검토할 출력 열을 하나 이상 선택하세요.');
+  const spec={row_class_iri:saved.row_class_iri,columns,null_policy:'omit_with_manifest',subject_policy:'execution_row_ordinal',interpretation:'사용자가 선택한 SQL 결과 행의 명시적 매핑. 원본 객체나 SQL 계보를 추정하지 않음',limitations:['선택 결과의 분류 규칙만 적용. 업무 Python·SHACL, 사실성, 완전성 검사 아님']};
+  const encoded=btoa(Array.from(new TextEncoder().encode(saved.ontology),byte=>String.fromCharCode(byte)).join(''));
+  await reviewedSubmit('native_question_reasoning',{question_operation_id:op.id,execution_index:saved.execution_index,projection_spec:spec,ontology_base64:encoded,profile:saved.profile});
+ }));submissionControl(run,disabled);panel.append(run);
+ for(const review of w.operations.filter(v=>v.kind==='native_question_reasoning'&&v.request?.question_operation_id===op.id))panel.append(nativeReasoningResult(review));return panel;
+}
+function nativeQuestionResult(op){
+ const r=op.result||{},card=el('article',undefined,'card question-answer');card.append(el('h3',op.request?.question||'저장된 NVIDIA 질문'),badge(op.state));
+ if(r.answer)card.append(answerNode(nativeAnswerText(r.answer)),nativeResultTable(r));if(op.error)card.append(operationError(op.error));
+ const labels={executed_rows:'DB 조회 결과 있음',executed_empty:'DB 조회 완료 · 조건에 맞는 결과 없음',accepted_not_run:'SQL은 생성했으나 DB에서 실행하지 않음',catalog_answer:'의미 모델 설명 · DB 행 조회 없음',unfinished:'미완료',execution_unverified:'실제 조회 결과와의 연결 미확인'};
+ card.append(kv({'실행기':'NVIDIA auto-ontology','자료 버전':op.revision,'실행 상태':labels[r.native_status]||r.native_status||op.state,'의미 모델':r.meaning_application==='reviewed_overlay'?'승인한 필드 설명 반영':'기존 NVIDIA 의미 모델','검토':r.review?.status==='not_run'?'추가 Python·SHACL·OWL 검토 미실행':r.review?.status||'미확인'}));
+ const cost=r.native_attempt?.gateway_cost;if(cost){const usd=v=>typeof v==='number'?'$'+(v/1e9).toFixed(8):'미확인';card.append(kv({'새 유료 시도':cost.attempts,'캐시 재사용':cost.cache_uses,'보고 비용':usd(cost.reported),'미확정·미환급 예약':usd(cost.held),'비용 상태':r.cost_status}));}else card.append(el('p','이 실행의 비용은 아직 원장과 대조되지 않았습니다.','muted'));
+ for(const q of r.sql_executions||[]){const block=el('details');block.append(el('summary','SQL · '+q.status),detail('생성·실행한 SQL',q.sql||''));if(q.records_json!==undefined)block.append(detail('반환한 행',q.records_json));if(q.error)block.append(detail('조회 오류',q.error));card.append(block);}
+ card.append(nativeReasoningPanel(op));
+ for(const note of r.limitations||[])card.append(el('p',note,'muted'));card.append(detail('자료·의미 모델 지문',r.binding||{}),el('p','SQL 실행이나 인덱스 확인은 질문 해석·답변의 정확성·원본 사실성을 보증하지 않습니다. 이 답변에 추가 SHACL 검토를 수행한 것으로 표시하지 않습니다.','muted'));return card;
+}
+
 function databaseQuestionResult(op){
  const r=op.result||{},card=el('article',undefined,'card question-answer');
  card.append(el('h3',op.request.question),badge(op.state),el('p',`자료 버전 ${op.revision} · 자료 탐색·승인한 열 또는 질의 조회`, 'muted'));
@@ -1685,6 +1836,7 @@ function repositoryExplorationResult(result){
  panel.append(detail('탐색 범위·출처·샘플 원본 기록',result));return panel;
 }
 function questionResult(op){
+ if(op.result?.mode==='native_database_question')return nativeQuestionResult(op);
  if(op.result?.mode==='database_question')return databaseQuestionResult(op);
  const r=op.result||{},card=el('article',undefined,'card question-answer');card.append(el('h3',op.request.question),badge(op.state),el('p',`자료 버전 ${op.revision} · ${op.revision===state.current.revision?'현재 선택한 버전':'과거 버전의 결과'} · ${r.model||'모델 실행 정보 없음'}`,'muted'));
  if(r.answer)card.append(answerNode(r.answer));
@@ -1773,13 +1925,14 @@ function chatTurn(op){
  if(op.summary_only){assistant.append(el('p','저장된 답변을 불러와 확인하세요.','muted'),button('답변 불러오기',()=>task(()=>openSavedOperation(state.current.id,op.id))));}
  else{
   const result=op.result||{};
-  const meta=el('div',undefined,'chat-answer-meta');meta.append(el('span',`자료 버전 ${op.revision}${op.revision!==state.current.revision?' · 과거 버전':''}`),badge(op.state));assistant.append(meta);
-  if(result.answer)assistant.append(answerNode(result.answer));
+  const meta=el('div',undefined,'chat-answer-meta');meta.append(el('span',`자료 버전 ${op.revision}${op.revision!==state.current.revision?' · 과거 버전':''}${result.engine==='auto-ontology'?' · NVIDIA':''}`),badge(op.state));assistant.append(meta);
+  if(result.answer)assistant.append(answerNode(result.mode==='native_database_question'?nativeAnswerText(result.answer):result.answer));
   else if(op.error)assistant.append(operationError(op.error));
   else assistant.append(el('p',op.state==='completed'?'이 실행에는 저장된 답변이 없습니다. 근거와 실행 기록을 확인하세요.':'답변이 완료되지 않았습니다. 실행 기록에서 상태와 남은 근거를 확인하세요.','muted'));
+  if(result.mode==='native_database_question')assistant.append(nativeResultTable(result));
   if(result.unresolved?.length){const unresolved=el('details',undefined,'chat-unresolved');unresolved.append(el('summary',`답하지 못한 항목 ${result.unresolved.length}개`));const list=el('ul');for(const item of result.unresolved)list.append(el('li',item));unresolved.append(list);assistant.append(unresolved);}
   const evidenceCount=result.evidence?.length||0,citationCount=result.citations?.length||0;
-  const trace=el('details',undefined,'chat-trace');trace.append(el('summary',`근거 ${evidenceCount}개 · 참조 ${citationCount}개 · 검토·실행 상세`));
+  const trace=el('details',undefined,'chat-trace');trace.append(el('summary',result.mode==='native_database_question'?`NVIDIA · SQL 조회 시도 ${result.sql_executions?.length||0}개 · 비용·버전·검토`:`근거 ${evidenceCount}개 · 참조 ${citationCount}개 · 검토·실행 상세`));
   // Reuse the original record renderer unchanged: raw answer, errors, validation,
   // graph, source scope and historical identifiers remain inspectable here.
   trace.append(operationCard(op));assistant.append(trace);
@@ -1871,7 +2024,7 @@ function invocationAssociationResult(op){
  return card;
 }
 function operationCard(op){const card=operationContent(op);card.dataset.operationId=op.id;card.tabIndex=-1;return card;}
-function operationContent(op){if(op.kind==='database_source_query'&&!op.summary_only){const card=el('article',undefined,'card');card.append(el('h3','승인한 열의 조건 조회'),badge(op.state));if(op.error)card.append(operationError(op.error));card.append(detail('원본 버전·조회 조건·반환 행',op.result||{}));return card;}if(op.kind==='extension_localize'){const card=el('article',undefined,'card');card.append(el('h3','한국어 번역 초안'),badge(op.state));if(op.error)card.append(operationError(op.error));if(op.result)card.append(el('p','번역 초안만 저장했습니다. 원본 제안과 기존 승인은 바꾸지 않았습니다. 같은 버전의 비교 표에서 확인하세요.'),detail('번역·모델·원본 연결',op.result));return card;}if(['database_shapes_propose','database_shapes_validate'].includes(op.kind))return databaseShapesOperation(op);if(op.kind==='extension_generation')return nativeGenerationCard(op);if(op.summary_only){const card=el('article',undefined,'card operation-summary');const names={extension_invocation_association:'외부 실행의 출처 연결',database_question_scope:'미해결 질문 · 운영자 판단',database_external_relation_propose:'외부 후보의 관계 제안',database_external_relation_reject:'외부 관계 후보 선택 제외',local_reasoning:'업로드한 RDF의 로컬 추론',extension_import:'외부 온톨로지 제안',extension_review:'외부 제안의 사람 승인',question:'자유 질문',source_lookup:'원본 조회',model_suggestions:'자료 해석 제안',replacement_proposal:'주문 변경안',fixed_case:'예제 질문'};card.append(badge(op.state),el('h3',names[op.kind]||op.kind),el('p',`버전 ${op.revision} · ${new Date(op.created).toLocaleString('ko-KR')}`,'muted'));if(op.error)card.append(operationError(op.error));card.append(button('결과와 근거 열기',()=>task(async()=>{const full=await api({action:'operation',id:state.current.id,operation_id:op.id});if(state.tab==='questions')setHistoryOpen(true);retainOperation(full);render();focusOperation(full.id);})));return card;}if(op.kind==='extension_invocation_association')return invocationAssociationResult(op);if(reviewedActions.has(op.kind))return reviewedOperation(op);if(op.kind==='source_lookup'&&(op.result?.source_version||isDatabaseWorkspace()))return databaseLookupResult(op);if(op.kind==='local_reasoning')return reasoningResult(op);if(op.kind==='extension_import'||op.kind==='extension_review')return extensionResult(op);if(op.kind==='question')return questionResult(op);if(op.kind==='model_suggestions')return proposalResult(op);const card=el('article',undefined,'card');card.append(badge(op.state),el('h3',op.result?.question||op.request.case_id||(op.request.selection?.relation_id?'두 CSV의 같은 값 대조':null)||(op.request.selection&&Object.keys(op.request.selection).length===1&&'entry_id' in op.request.selection?'승인한 문단 조회':'주문 변경안 검토')),el('p',`버전 ${op.revision} · ${new Date(op.created).toLocaleString('ko-KR')}`,'muted'));if(op.state==='completed'&&op.result){const r=op.result;if(r.mode==='reviewed_relation_rows'){card.append(relationResult(r),button('동일 요청 기록 확인',()=>task(()=>openSavedOperation(state.current.id,op.id))));return card;}if(r.mode==='source_document'){card.append(el('p','승인한 문서 원문 · 정책 적용 여부는 확인하지 않았습니다.','callout'),el('p',r.source.text,'source-quote'),el('p',`${r.source.file} · 원문 ${r.source.line_start}–${r.source.line_end}행`,'muted'),detail('검토한 해석 · 날짜 역할',r.review),detail('조회 범위 · 출처',r),button('동일 요청 기록 확인',()=>task(()=>openSavedOperation(state.current.id,op.id))));return card;}if(r.mode==='source_lookup'){card.append(el('p',r.answer),el('p',r.notice,'callout'),el('p',`기준일 ${r.metadata.as_of} · 미검토 필드: ${r.unreviewed_fields.join(', ')||'없음'}`,'muted'));for(const record of r.records){card.append(table(['필드','원본 값'],Object.entries(record.values)),el('p',`${record.source.file} · CSV 논리 레코드 ${record.record}${record.source.line_start?' · 원문 '+record.source.line_start+'–'+record.source.line_end+'행':''}`,'muted'));}card.append(reviewedFieldMeaning(r),detail('조회 범위 · 출처',r),button('동일 요청 기록 확인',()=>task(()=>openSavedOperation(state.current.id,op.id))));return card;}card.append(answerNode(r.answer||'실행 완료'));if(r.calculations)card.append(kv({'변경 전 상품 금액':r.calculations.before_subtotal,'변경 후 상품 금액':r.calculations.after_subtotal,'할인':r.calculations.discount,'배송비':r.calculations.shipping_fee,'합계':r.calculations.total}));card.append(el('h3','1. 조회한 근거'));if(r.facts){for(const [name,fact] of Object.entries(r.facts)){const block=el('details');block.append(el('summary',name));if(Array.isArray(fact)){if(fact.length){const columns=Object.keys(fact[0]);block.append(table(columns,fact.map(row=>columns.map(k=>row[k]))));}else block.append(el('p','이 조회 범위에서 일치하는 기록이 없습니다.','muted'));}else block.append(kv(fact));card.append(block);}}if(r.evidence){for(const evidence of r.evidence){const rows=evidence.rows||[];card.append(el('p',`${evidence.tool||evidence.query_id||'선택 근거'} · ${rows.length}행`,'muted'));if(rows.length){const columns=Object.keys(rows[0]);card.append(table(columns,rows.map(row=>columns.map(k=>row[k]))));}}}card.append(el('h3','2. 제약 점검'));const checks=r.shacl?.checks;if(checks)card.append(table(['점검 항목','결과','관측 값 또는 제약 수'],checks.map(c=>[c.label||c.candidate||c.shape||'선택 근거 점검',labels[c.status]||c.status,Object.hasOwn(c,'value')?(c.value===null?'미확인':c.value):`${c.constraints?.length??0}개 제약 · ${c.results?.length??0}개 위반`])));if(r.owl){card.append(el('h3','3. OWL 분류'),el('p',`추가된 규칙 적용 결과 ${r.owl.inferred_count??0}개 · 직접 상위 분류 근거 ${r.owl.witnesses?.length??0}개`,'muted'));if(r.owl.witnesses?.length)card.append(table(['전제','적용 공리','결론'],r.owl.witnesses.map(w=>[w.premise.join(' '),w.axiom.join(' '),w.conclusion.join(' ')])));}card.append(el('p','자료 조회, 제약 점검, OWL 분류는 서로 다른 단계입니다. 제약 통과나 분류 결과가 원본의 사실성을 보증하지 않습니다.','muted'),detail('조회한 근거 · 원본 기록',r.facts||r.evidence||r.query),detail('제약 점검 · SHACL',r.shacl),detail('분류 결과 · OWL',r.owl),detail('자료 버전 · 실행 상세',r));}else if(op.error){card.append(operationError(op.error));}else card.append(el('p','서버의 실행 완료 여부를 확인하세요. 자동 재시도하지 않습니다.','muted'));const actions=el('div',undefined,'actions');actions.append(button('동일 요청 기록 확인',()=>task(()=>openSavedOperation(state.current.id,op.id))));if(['failed','interrupted','cancelled'].includes(op.state)){const retry=button('새 요청으로 다시 실행',()=>{if(window.confirm('실패 기록을 보존하고 현재 버전으로 새 요청을 실행할까요?'))execute(op.request.case_id,crypto.randomUUID(),state.current.revision,op.request.proposal,op.request.selection);});submissionControl(retry,!mutable());actions.append(retry);}card.append(actions,detail('요청 식별 정보',{id:op.id,request_key:op.request_key,revision:op.revision,request:op.request}));return card;}
+function operationContent(op){if(op.kind==='native_question_reasoning')return nativeReasoningResult(op);if(op.kind==='database_source_query'&&!op.summary_only){const card=el('article',undefined,'card');card.append(el('h3','승인한 열의 조건 조회'),badge(op.state));if(op.error)card.append(operationError(op.error));card.append(detail('원본 버전·조회 조건·반환 행',op.result||{}));return card;}if(op.kind==='extension_localize'){const card=el('article',undefined,'card');card.append(el('h3','한국어 번역 초안'),badge(op.state));if(op.error)card.append(operationError(op.error));if(op.result)card.append(el('p','번역 초안만 저장했습니다. 원본 제안과 기존 승인은 바꾸지 않았습니다. 같은 버전의 비교 표에서 확인하세요.'),detail('번역·모델·원본 연결',op.result));return card;}if(['database_shapes_propose','database_shapes_validate'].includes(op.kind))return databaseShapesOperation(op);if(op.kind==='extension_generation')return nativeGenerationCard(op);if(op.summary_only){const card=el('article',undefined,'card operation-summary');const names={extension_invocation_association:'외부 실행의 출처 연결',database_question_scope:'미해결 질문 · 운영자 판단',database_external_relation_propose:'외부 후보의 관계 제안',database_external_relation_reject:'외부 관계 후보 선택 제외',local_reasoning:'업로드한 RDF의 로컬 추론',extension_import:'외부 온톨로지 제안',extension_review:'외부 제안의 사람 승인',question:'자유 질문',source_lookup:'원본 조회',model_suggestions:'자료 해석 제안',replacement_proposal:'주문 변경안',fixed_case:'예제 질문'};card.append(badge(op.state),el('h3',names[op.kind]||op.kind),el('p',`버전 ${op.revision} · ${new Date(op.created).toLocaleString('ko-KR')}`,'muted'));if(op.error)card.append(operationError(op.error));card.append(button('결과와 근거 열기',()=>task(async()=>{const full=await api({action:'operation',id:state.current.id,operation_id:op.id});if(state.tab==='questions')setHistoryOpen(true);retainOperation(full);render();focusOperation(full.id);})));return card;}if(op.kind==='extension_invocation_association')return invocationAssociationResult(op);if(reviewedActions.has(op.kind))return reviewedOperation(op);if(op.kind==='source_lookup'&&(op.result?.source_version||isDatabaseWorkspace()))return databaseLookupResult(op);if(op.kind==='local_reasoning')return reasoningResult(op);if(op.kind==='extension_import'||op.kind==='extension_review')return extensionResult(op);if(op.kind==='question')return questionResult(op);if(op.kind==='model_suggestions')return proposalResult(op);const card=el('article',undefined,'card');card.append(badge(op.state),el('h3',op.result?.question||op.request.case_id||(op.request.selection?.relation_id?'두 CSV의 같은 값 대조':null)||(op.request.selection&&Object.keys(op.request.selection).length===1&&'entry_id' in op.request.selection?'승인한 문단 조회':'주문 변경안 검토')),el('p',`버전 ${op.revision} · ${new Date(op.created).toLocaleString('ko-KR')}`,'muted'));if(op.state==='completed'&&op.result){const r=op.result;if(r.mode==='reviewed_relation_rows'){card.append(relationResult(r),button('동일 요청 기록 확인',()=>task(()=>openSavedOperation(state.current.id,op.id))));return card;}if(r.mode==='source_document'){card.append(el('p','승인한 문서 원문 · 정책 적용 여부는 확인하지 않았습니다.','callout'),el('p',r.source.text,'source-quote'),el('p',`${r.source.file} · 원문 ${r.source.line_start}–${r.source.line_end}행`,'muted'),detail('검토한 해석 · 날짜 역할',r.review),detail('조회 범위 · 출처',r),button('동일 요청 기록 확인',()=>task(()=>openSavedOperation(state.current.id,op.id))));return card;}if(r.mode==='source_lookup'){card.append(el('p',r.answer),el('p',r.notice,'callout'),el('p',`기준일 ${r.metadata.as_of} · 미검토 필드: ${r.unreviewed_fields.join(', ')||'없음'}`,'muted'));for(const record of r.records){card.append(table(['필드','원본 값'],Object.entries(record.values)),el('p',`${record.source.file} · CSV 논리 레코드 ${record.record}${record.source.line_start?' · 원문 '+record.source.line_start+'–'+record.source.line_end+'행':''}`,'muted'));}card.append(reviewedFieldMeaning(r),detail('조회 범위 · 출처',r),button('동일 요청 기록 확인',()=>task(()=>openSavedOperation(state.current.id,op.id))));return card;}card.append(answerNode(r.answer||'실행 완료'));if(r.calculations)card.append(kv({'변경 전 상품 금액':r.calculations.before_subtotal,'변경 후 상품 금액':r.calculations.after_subtotal,'할인':r.calculations.discount,'배송비':r.calculations.shipping_fee,'합계':r.calculations.total}));card.append(el('h3','1. 조회한 근거'));if(r.facts){for(const [name,fact] of Object.entries(r.facts)){const block=el('details');block.append(el('summary',name));if(Array.isArray(fact)){if(fact.length){const columns=Object.keys(fact[0]);block.append(table(columns,fact.map(row=>columns.map(k=>row[k]))));}else block.append(el('p','이 조회 범위에서 일치하는 기록이 없습니다.','muted'));}else block.append(kv(fact));card.append(block);}}if(r.evidence){for(const evidence of r.evidence){const rows=evidence.rows||[];card.append(el('p',`${evidence.tool||evidence.query_id||'선택 근거'} · ${rows.length}행`,'muted'));if(rows.length){const columns=Object.keys(rows[0]);card.append(table(columns,rows.map(row=>columns.map(k=>row[k]))));}}}card.append(el('h3','2. 제약 점검'));const checks=r.shacl?.checks;if(checks)card.append(table(['점검 항목','결과','관측 값 또는 제약 수'],checks.map(c=>[c.label||c.candidate||c.shape||'선택 근거 점검',labels[c.status]||c.status,Object.hasOwn(c,'value')?(c.value===null?'미확인':c.value):`${c.constraints?.length??0}개 제약 · ${c.results?.length??0}개 위반`])));if(r.owl){card.append(el('h3','3. OWL 분류'),el('p',`추가된 규칙 적용 결과 ${r.owl.inferred_count??0}개 · 직접 상위 분류 근거 ${r.owl.witnesses?.length??0}개`,'muted'));if(r.owl.witnesses?.length)card.append(table(['전제','적용 공리','결론'],r.owl.witnesses.map(w=>[w.premise.join(' '),w.axiom.join(' '),w.conclusion.join(' ')])));}card.append(el('p','자료 조회, 제약 점검, OWL 분류는 서로 다른 단계입니다. 제약 통과나 분류 결과가 원본의 사실성을 보증하지 않습니다.','muted'),detail('조회한 근거 · 원본 기록',r.facts||r.evidence||r.query),detail('제약 점검 · SHACL',r.shacl),detail('분류 결과 · OWL',r.owl),detail('자료 버전 · 실행 상세',r));}else if(op.error){card.append(operationError(op.error));}else card.append(el('p','서버의 실행 완료 여부를 확인하세요. 자동 재시도하지 않습니다.','muted'));const actions=el('div',undefined,'actions');actions.append(button('동일 요청 기록 확인',()=>task(()=>openSavedOperation(state.current.id,op.id))));if(['failed','interrupted','cancelled'].includes(op.state)){const retry=button('새 요청으로 다시 실행',()=>{if(window.confirm('실패 기록을 보존하고 현재 버전으로 새 요청을 실행할까요?'))execute(op.request.case_id,crypto.randomUUID(),state.current.revision,op.request.proposal,op.request.selection);});submissionControl(retry,!mutable());actions.append(retry);}card.append(actions,detail('요청 식별 정보',{id:op.id,request_key:op.request_key,revision:op.revision,request:op.request}));return card;}
 function decisionDiff(changes){
  const box=el('section');box.append(el('h3','검토 내용 변경'));
  if(!changes.length){box.append(el('p','필드 연결·검토 상태·해석·메모 변경이 없습니다.','muted'));return box;}

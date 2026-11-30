@@ -100,12 +100,22 @@ class ExtensionReviewTests(unittest.TestCase):
         self.assertEqual(result['state'], 'failed')
         self.assertIn('references', result['error'])
         op = self.import_proposal(key='valid')
-        for changes in ({'candidate_id': 'sql:SELECT * FROM source'}, {'target': 'new_table.new_field'}, {'interpretation': ''}):
+        for changes in ({'candidate_id': 'sql:SELECT * FROM source'}, {'target': 'new_table.new_field'}):
             request = self.request(op, request_key='bad-' + str(len(self.service.store.operations(self.row['id']))), **changes)
             failed = self.service.handle(request)['operation']
             self.assertEqual(failed['state'], 'failed')
             self.assertTrue(self.service.handle(request)['reused'])
         self.assertEqual(self.service.store.get(self.row['id'])['draft'], self.row['draft'])
+
+    def test_blank_field_meaning_can_be_approved_and_restored(self):
+        op = self.import_proposal()
+        result = self.service.handle(self.request(op, interpretation=''))
+        self.assertEqual(result['operation']['state'], 'completed')
+        saved = self.service.store.get(self.row['id'])
+        entry = next(e for e in saved['draft']['entries'] if e['id'] == self.entry['id'])
+        self.assertEqual(entry['status'], 'approved')
+        self.assertEqual(entry['interpretation'], '')
+        self.assertEqual(p.restore_draft(saved['draft'])['extension_reviews'][0]['interpretation'], '')
 
     def test_stale_revision_digest_and_operation_scope_are_rejected(self):
         op = self.import_proposal()

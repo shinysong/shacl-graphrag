@@ -101,11 +101,14 @@ def private_file(path):
 def budget_config(value):
     require(type(value) is dict and set(value) == {'format', 'config', 'wall_timeout_seconds', 'bridge_limits'},
             'Explicit budget envelope required; continuation is unsupported')
-    require(value['format'] in ('auto-ontology-semantic-budget-1', 'auto-ontology-semantic-budget-2'), 'Unsupported budget format')
+    require(value['format'] in ('auto-ontology-semantic-budget-1', 'auto-ontology-semantic-budget-2',
+                              'auto-ontology-semantic-budget-3'), 'Unsupported budget format')
     data = value['config']
     extra = ({'reservation_accounting', 'inherited_attempts', 'inherited_reserved_nanodollars',
               'prior_ledger_path', 'prior_ledger_sha256', 'campaign_lock_path'}
-             if value['format'] == 'auto-ontology-semantic-budget-2' else set())
+             if value['format'] in ('auto-ontology-semantic-budget-2', 'auto-ontology-semantic-budget-3') else set())
+    if value['format'] == 'auto-ontology-semantic-budget-3':
+        extra = extra | {'required_temperature'}
     require(type(data) is dict and set(data) == CONFIG_KEYS | extra, 'All budget fields required')
     require(type(data['models']) is list and len(data['models']) == 2, 'Exactly two model aliases required')
     require(all(type(m) is dict and set(m) == MODEL_KEYS for m in data['models']), 'Explicit model fields required')
@@ -115,6 +118,8 @@ def budget_config(value):
                 'REPLACE' not in m.verification for m in models), 'Supply reviewed pricing/ceiling evidence reference')
     cfg = Config(**{**data, 'models': models})
     cfg.validate()
+    if value['format'] == 'auto-ontology-semantic-budget-3':
+        require(cfg.required_temperature is not None, 'Explicit frozen temperature required')
     require(type(data['deadline_epoch']) in (float, int) and not isinstance(data['deadline_epoch'], bool),
             'Deadline must be an absolute UTC epoch number')
     require(1 <= cfg.call_cap <= 1000 and 1 <= cfg.chat_attempt_cap <= cfg.call_cap and

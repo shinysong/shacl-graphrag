@@ -61,8 +61,8 @@ def _endpoint(value):
 
 def child_environment(config, mode):
     """Construct from scratch; even HOME, proxies, PYTHONPATH and .env are excluded."""
-    if mode not in ('catalog', 'semantic'):
-        raise AutoOntologyError('Choose catalog or semantic mode')
+    if mode not in ('catalog', 'semantic', 'reviewed'):
+        raise AutoOntologyError('Choose catalog, semantic or reviewed mode')
     if not isinstance(config, dict):
         raise AutoOntologyError('Operator configuration must be an object')
     allowed = {'postgres', 'gateway', 'request_id', 'reservation_id'}
@@ -81,7 +81,7 @@ def child_environment(config, mode):
            'PREVENT_SEMANTIC_FK_DB_QUERIES': '1'}
     env.update({'POSTGRES_' + k.upper(): str(v) for k, v in pg.items()})
     gateway = config.get('gateway')
-    if mode == 'semantic':
+    if mode in ('semantic', 'reviewed'):
         if not isinstance(gateway, dict) or set(gateway) != {'endpoint', 'token', 'chat_model', 'embedding_model'}:
             raise AutoOntologyError('Semantic mode requires explicit trusted gateway configuration')
         if any(not isinstance(v, str) or not v for v in gateway.values()):
@@ -107,7 +107,8 @@ def _verify_upstream(root):
 
 
 def _invoke(registry, source_id, *, output_root, upstream_root, python_executable,
-           operator_config, mode='catalog', limits=None):
+           operator_config, mode='catalog', limits=None, reviewed_model=None,
+           current_review=None, cancel=None):
     """Invoke native APIs using a fresh owned snapshot and retain private artifacts.
 
     Source rows are never silently sampled/truncated. Catalog mode passes the
@@ -132,6 +133,29 @@ def _invoke(registry, source_id, *, output_root, upstream_root, python_executabl
     # Registry is trusted local code. Re-read verified bytes, never original paths.
     record = registry._record(source_id)
     data = registry._data(record)
+    review_binding = None
+    if mode == 'reviewed':
+        if not isinstance(reviewed_model, dict) or set(reviewed_model) != {'model_yaml', 'receipt', 'base_export'}:
+            raise AutoOntologyError('A built reviewed model is required')
+        plan = reviewed_model['receipt']
+        model = reviewed_model['model_yaml']
+        if (plan.get('format') != 'native-reviewed-model-plan-1' or
+                plan.get('status') != 'built_not_imported_or_embedded' or
+                not isinstance(model, bytes) or _hash(model) != plan.get('model_sha256') or
+                not isinstance(reviewed_model['base_export'], bytes) or
+                _hash(reviewed_model['base_export']) != plan.get('base_semantic_sha256') or
+                _hash(data) != plan.get('source_sha256') or
+                not isinstance(plan.get('database_name'), str) or
+                len(plan['database_name']) != 32 or
+                any(c not in '0123456789abcdef' for c in plan['database_name'])):
+            raise AutoOntologyError('Reviewed model source or version mismatch')
+        review_binding = {k: plan[k] for k in ('workspace_id', 'revision', 'draft_digest', 'source_sha256')}
+        if not callable(current_review) or cancel is not None and not callable(cancel):
+            raise AutoOntologyError('Trusted current review and optional cancellation callbacks required')
+        if current_review() != review_binding or cancel is not None and cancel():
+            raise AutoOntologyError('Reviewed model is stale or cancelled before launch')
+    elif reviewed_model is not None or current_review is not None or cancel is not None:
+        raise AutoOntologyError('Review lifecycle inputs require reviewed mode')
     check_deadline()
     if len(data) > limits.max_source_bytes:
         raise AutoOntologyError('Registered source exceeds bridge byte limit')
@@ -181,7 +205,9 @@ def _invoke(registry, source_id, *, output_root, upstream_root, python_executabl
                'schema_sha256': _hash(json.dumps(schema, sort_keys=True).encode()),
                'documents': [], 'document_bytes': 0, 'document_status': 'not_supported',
                'upstream_commit': UPSTREAM_COMMIT, 'mode': mode, 'limits': asdict(limits),
-               'input_scope': 'complete_source_metadata_only' if mode == 'catalog' else 'complete_small_source_semantic',
+               'input_scope': {'catalog': 'complete_source_metadata_only',
+                               'semantic': 'complete_small_source_semantic',
+                               'reviewed': 'complete_source_reviewed_fields_only'}[mode],
                'upstream_input': {'kind': 'complete_registered_snapshot',
                                   'sha256': _hash(data), 'bytes': len(data), 'sampled': False},
                'local_preflight': {'status': 'completed', 'timeout_seconds': preflight_seconds,
@@ -208,8 +234,20 @@ def _invoke(registry, source_id, *, output_root, upstream_root, python_executabl
                               'Catalog mode ingests metadata only; row/cell profiling limits apply to semantic mode.',
                               'Preflight deadline is cooperative; filesystem reads are checked after return.']}
     path = folder / 'receipt.json'
+    if mode == 'reviewed':
+        receipt.update(format='auto-ontology-reviewed-invocation-1', review_binding=review_binding,
+            model_sha256=plan['model_sha256'], semantic_status='not_imported',
+            upstream_profiling={'status': 'not_requested', 'actual_rows_observed': None},
+            limitations=receipt['limitations'] + [
+                'Only reviewed field descriptions and source-declared supported keys are imported.',
+                'No semantic compilation or new business approval occurs.',
+                'Targeted attribute retrieval verifies index visibility, not natural question recall.'])
+        (folder / 'reviewed-model.yaml').write_bytes(model)
+        (folder / 'base-native-export.yaml').write_bytes(reviewed_model['base_export'])
+        _save(folder / 'reviewed-plan.json', plan)
     _save(path, receipt)
-    snapshot = folder / (invocation_id + '.sqlite')
+    snapshot_name = plan['database_name'] if mode == 'reviewed' else invocation_id
+    snapshot = folder / (snapshot_name + '.sqlite')
     snapshot.write_bytes(data)
     snapshot.chmod(0o400)
     _save(folder / 'schema.json', schema)
@@ -223,8 +261,33 @@ def _invoke(registry, source_id, *, output_root, upstream_root, python_executabl
             process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
                                        cwd=folder, env=env, start_new_session=True)
             try:
-                process.communicate(json.dumps(request).encode(), timeout=limits.timeout_seconds)
-                terminal = 'returned_requires_review' if process.returncode == 0 else 'failed'
+                if mode == 'reviewed':
+                    started = time.monotonic()
+                    payload = json.dumps(request).encode()
+                    while True:
+                        try:
+                            process.communicate(payload, timeout=min(0.2, limits.timeout_seconds))
+                            terminal = 'returned_requires_review' if process.returncode == 0 else 'failed'
+                            break
+                        except subprocess.TimeoutExpired:
+                            payload = None
+                            if cancel is not None and cancel():
+                                terminal = 'cancelled'
+                            elif current_review() != review_binding:
+                                terminal = 'review_changed'
+                            elif time.monotonic() - started >= limits.timeout_seconds:
+                                terminal = 'timed_out'
+                            else:
+                                continue
+                            os.killpg(process.pid, signal.SIGKILL)
+                            process.communicate()
+                            break
+                    if terminal == 'returned_requires_review':
+                        if cancel is not None and cancel(): terminal = 'cancelled'
+                        elif current_review() != review_binding: terminal = 'review_changed'
+                else:
+                    process.communicate(json.dumps(request).encode(), timeout=limits.timeout_seconds)
+                    terminal = 'returned_requires_review' if process.returncode == 0 else 'failed'
             except subprocess.TimeoutExpired:
                 terminal = 'timed_out'
                 os.killpg(process.pid, signal.SIGKILL)
@@ -262,12 +325,28 @@ def invoke(registry, source_id, **kwargs):
                    'source_id': source_id if isinstance(source_id, str) and len(source_id) == 32 else None,
                    'mode': kwargs.get('mode', 'catalog'), 'status': 'rejected_or_launch_failed',
                    'input_scope': {'catalog': 'complete_source_metadata_only',
-                                   'semantic': 'complete_small_source_semantic'}.get(kwargs.get('mode', 'catalog')),
+                                   'semantic': 'complete_small_source_semantic',
+                                   'reviewed': 'complete_source_reviewed_fields_only'}.get(kwargs.get('mode', 'catalog')),
                    'reason': str(exc) if isinstance(exc, AutoOntologyError) else 'Invalid or unavailable operator inputs',
                    'error_class': type(exc).__name__, 'stages': [], 'outputs': [],
                    'upstream_commit': UPSTREAM_COMMIT, 'model_success': False}
         _save(folder / 'receipt.json', receipt)
         return receipt
+
+
+def invoke_reviewed(registry, row, native_export, **kwargs):
+    """Restore a trusted saved row and build before the shared supervised bridge.
+
+    Caller owns source access, current-review callback and metered gateway budget.
+    Never accept the row or operator configuration directly from an HTTP request.
+    """
+    from .workspace_database_adapter import DatabaseWorkspaceAdapter
+    from .auto_ontology_reviewed_model import build
+    restored = DatabaseWorkspaceAdapter(registry).restore(row['draft'])
+    built = build({**row, 'draft': restored}, native_export,
+                  reference_source_sha256=restored['database']['snapshot_sha256'])
+    return invoke(registry, restored['database']['source_id'],
+                  mode='reviewed', reviewed_model={**built, 'base_export': native_export}, **kwargs)
 
 
 def _bound_connector(snapshot, list_connections, get_connectors, *, expected=None):
@@ -303,8 +382,11 @@ def _worker(request):
     receipt_path = folder / 'receipt.json'
     receipt = json.loads(receipt_path.read_text())
     resource.setrlimit(resource.RLIMIT_FSIZE, (request['limits']['max_output_bytes'],) * 2)
+    if request['mode'] == 'reviewed':
+        resource.setrlimit(resource.RLIMIT_AS, (3 * 1024 ** 3,) * 2)
+        _verify_upstream(Path(request['upstream_root']))
     allowed = {(os.environ['POSTGRES_HOST'], int(os.environ['POSTGRES_PORT']))}
-    if request['mode'] == 'semantic':
+    if request['mode'] in ('semantic', 'reviewed'):
         allowed.add(_endpoint(os.environ['REASONING_ENDPOINT']))
     def audit(event, args):
         if event == 'socket.connect':
@@ -349,7 +431,7 @@ def _worker(request):
                 tables, columns = ingest_catalog(connector)
                 return {'tables': len(tables), 'columns': len(columns)}
             stage('official_catalog_ingest_without_embeddings', catalog)
-        else:
+        elif request['mode'] == 'semantic':
             from auto_ontology.ingestion_service.ingest import run_ingest
             from auto_ontology.semantic.compile import run_semantic_compilation
             if stage('official_catalog_and_embedding_ingest', lambda: run_ingest(connector)):
@@ -357,6 +439,29 @@ def _worker(request):
                     _bound_connector(request['snapshot'], list_connections, get_connectors, expected=connector)
                     return run_semantic_compilation(connector.database_name)
                 stage('official_semantic_compile', compile_semantics)
+        else:
+            from auto_ontology.server.model_interchange.service import import_model
+            def import_reviewed():
+                from sqlalchemy import select
+                from auto_ontology.dal import model_interchange as dal
+                plan = json.loads((folder / 'reviewed-plan.json').read_text())
+                raw = (folder / 'reviewed-model.yaml').read_bytes()
+                if _hash(raw) != plan['model_sha256'] or connector.database_name != plan['database_name']:
+                    raise AutoOntologyError('Reviewed input changed before native import')
+                catalog = dal.s.catalog_database
+                if dal.store().query_read(select(catalog.c.id).where(catalog.c.name == connector.database_name)):
+                    raise AutoOntologyError('Reviewed native version already exists; inspect before another attempt')
+                result = import_model(raw.decode(), replace=False, embed=True)
+                flushed = result.get('embeddings', {})
+                pending = result.get('pending_embed', {})
+                if (flushed.get('skipped') is not False or
+                        any(type(flushed.get(k)) is not int or flushed[k] != pending.get(k)
+                            for k in ('data_rows', 'semantic_rows')) or
+                        not flushed.get('data_rows') or len(result.get('database_ids', [])) != 1):
+                    raise AutoOntologyError('Native reviewed import embedding flush was not confirmed')
+                receipt['semantic_status'] = 'imported_embedding_flush_reported'
+                return result
+            stage('official_reviewed_model_import', import_reviewed)
         def export():
             _bound_connector(request['snapshot'], list_connections, get_connectors, expected=connector)
             from sqlalchemy import select
@@ -377,6 +482,10 @@ def _worker(request):
             (folder / 'native-export.yaml').write_bytes(encoded)
             return {'sha256': _hash(encoded), 'bytes': len(encoded), 'catalog_ids': ids}
         stage('official_scoped_native_export', export)
+        if request['mode'] == 'reviewed' and all(s['status'] == 'returned' for s in receipt['stages']):
+            sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+            from apps.factory_lab.auto_ontology_reviewed_visibility import verify
+            stage('official_reviewed_attribute_visibility', lambda: verify(folder))
     finally:
         connector.close()
     return 1 if any(s['status'] != 'returned' for s in receipt['stages']) else 0

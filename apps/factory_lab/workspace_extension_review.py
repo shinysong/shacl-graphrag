@@ -100,8 +100,6 @@ def _adopt(draft, digest, revision, operation, request, review_id, database_adap
                                                       (source['name'], PurePath(source['name']).stem)))
     if not matches and not request['manual_binding'].strip():
         raise ValueError('Column/table names differ; record an explicit manual source binding reason')
-    if not request['interpretation'].strip():
-        raise ValueError('Record the reviewed field interpretation')
     if generic and database_adapter is None:
         raise ValueError('Registered database adapter is not configured')
     change=database_adapter.change if generic else p.change

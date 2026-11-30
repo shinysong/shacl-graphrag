@@ -1,0 +1,59 @@
+{
+  "date": "2026-11-25",
+  "status": "offline_prepared_comparison_unexecuted",
+  "cohort": "Consumed authored synthetic development, not held-out or representative domain transfer.",
+  "questions": 18,
+  "planned_episodes": 36,
+  "executed_episodes": 0,
+  "domains": [
+    {
+      "domain": "commerce-small",
+      "tables": 3,
+      "rows": 180,
+      "documents": 2
+    },
+    {
+      "domain": "manufacturing-small",
+      "tables": 6,
+      "rows": 280,
+      "documents": 4
+    },
+    {
+      "domain": "organization-small",
+      "tables": 6,
+      "rows": 280,
+      "documents": 4
+    }
+  ],
+  "catalog_tables": 15,
+  "catalog_columns": 59,
+  "private_reviewed_descriptions_imported": false,
+  "original_input_files_unchanged": true,
+  "original_input_file_count": 50,
+  "prepared_contexts_verified": true,
+  "rubric_opened_by_preparation": false,
+  "new_provider_calls": 0,
+  "local_postgres_probe": {
+    "status": "restored_readiness_and_select1",
+    "select1": "1",
+    "owned_container_removed": true,
+    "bind_data_retained": true,
+    "ingestions": 0,
+    "migrations": 0
+  },
+  "software_checks": {
+    "launch_tests": 31,
+    "factory_runner_reviewed_model_tests": 34,
+    "native_question_tests": 131,
+    "native_question_subtests": 15,
+    "gateway_tests": 65,
+    "gateway_subtests": 26,
+    "research_ops_tests": 24
+  },
+  "limitations": [
+    "Checks are software evidence, not answer accuracy or SHACL efficacy.",
+    "Temperature zero enforced in controlled runner and injected transport tests; not verified for the prior actual shop episodes.",
+    "Private comparison import, embeddings, LLM answers and posthoc scores remain unexecuted.",
+    "Recorded small preparation and local readiness do not establish production resource capacity."
+  ]
+}

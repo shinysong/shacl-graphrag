@@ -1,6 +1,6 @@
-# Lessons learned
+# 시행착오와 교훈
 
-- [2026-10-15 YAGO query bindings and validation dead ends](2026-10-15-yago-query-interface.md)
+- [2026-10-15 YAGO 질의의 변수 바인딩과 검증 중단 문제](2026-10-15-yago-query-interface.md)
 
 - [공개 정책의 관계 방향과 조회 인터페이스](2026-10-15-policy-direction-and-query-interface.md)
 
@@ -13,7 +13,7 @@
 - 날짜 + 짧은 제목 파일: `YYYY-MM-DD-short-slug.md`
 - 한 파일 = 한 주제 (길면 쪼개기)
 - 비밀·키·계정·내부 URL 금지
-- 가능하면 Before → After 또는 “다음에 이렇게” 한 줄 포함
+- 가능하면 변경 전 → 변경 후 또는 “다음에 이렇게” 한 줄 포함
 
 템플릿: [TEMPLATE.md](TEMPLATE.md)
 
@@ -38,12 +38,12 @@
 
 - [2026-10-14 공통 규칙 실험의 검토 분량](2026-10-14-shared-semantics-review.md)
 
-- [2026-10-17 Workbench export boundaries](2026-10-17-workbench-export-boundaries.md)
-- [2026-10-19 Connector display names and source identity](2026-10-19-workbench-table-identity.md)
-- [2026-10-19 CLI filename and package imports](2026-10-19-workbench-cli-module-shadowing.md)
+- [2026-10-17 규칙 작업 공간의 내보내기 범위](2026-10-17-workbench-export-boundaries.md)
+- [2026-10-19 커넥터 표시 이름과 원본 식별자의 구분](2026-10-19-workbench-table-identity.md)
+- [2026-10-19 CLI 파일명과 라이브러리 이름의 충돌](2026-10-19-workbench-cli-module-shadowing.md)
 
 - [2026-10-19 프로젝트 복원과 자료 누락 표시](2026-10-19-project-loss-metadata.md)
 
-- [2026-10-21 Recovering a report without repeating measurements](2026-10-21-summary-recovery.md)
+- [2026-10-21 측정을 반복하지 않고 보고서를 복구한 사례](2026-10-21-summary-recovery.md)
 
-- [2026-10-26 Separating measured results from illustrative constants](2026-10-26-measurement-claims.md)
+- [2026-10-26 측정 결과와 설명용 상수를 구분하는 원칙](2026-10-26-measurement-claims.md)

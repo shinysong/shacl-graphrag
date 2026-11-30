@@ -40,6 +40,22 @@ def offline_budget():
 
 
 class SemanticOperatorTests(unittest.TestCase):
+    def test_explicit_v3_temperature_and_old_envelope_compatibility(self):
+        budget = offline_budget()
+        cfg, _ = operator.budget_config(budget)
+        self.assertIsNone(cfg.required_temperature)
+        budget['config']['required_temperature'] = 0
+        with self.assertRaises(operator.OperatorError):
+            operator.budget_config(budget)
+        budget['format'] = 'auto-ontology-semantic-budget-3'
+        budget['config'].update(reservation_accounting='fixed', inherited_attempts=0,
+            inherited_reserved_nanodollars=0, prior_ledger_path='', prior_ledger_sha256='', campaign_lock_path='')
+        cfg, _ = operator.budget_config(budget)
+        self.assertEqual(cfg.required_temperature, 0)
+        budget['config']['required_temperature'] = None
+        with self.assertRaises(operator.OperatorError):
+            operator.budget_config(budget)
+
     def test_explicit_v2_settlement_config_keeps_v1_fixed_and_requires_carry_binding(self):
         budget=offline_budget();cfg,_=operator.budget_config(budget)
         self.assertEqual(cfg.reservation_accounting,'fixed')

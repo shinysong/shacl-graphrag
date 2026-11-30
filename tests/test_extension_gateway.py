@@ -1,6 +1,6 @@
 """Offline injected transport only; fixture prices are not approved live prices."""
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import replace, asdict
 import json
 import hashlib
 import fcntl
@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from apps.factory_lab.extension_gateway import Config, Denied, Gateway, Model, Response
 
@@ -31,6 +32,61 @@ def chat(**kwargs):
 
 
 class GatewayTests(unittest.TestCase):
+    def test_required_temperature_forwarded_and_recorded_when_sdk_omits_it(self):
+        g = self.gateway(config(required_temperature=0))
+        g.handle(CHAT, chat())
+        self.assertEqual(self.sent[0][1]['temperature'], 0)
+        with sqlite3.connect(self.path) as db:
+            original, request = db.execute('SELECT original,request FROM attempts').fetchone()
+            self.assertNotIn('temperature', json.loads(original))
+            self.assertEqual(json.loads(request)['temperature'], 0)
+            frozen = json.loads(db.execute('SELECT value FROM configuration').fetchone()[0])
+            self.assertEqual(frozen['required_temperature'], 0)
+        before = self.counts()
+        with self.assertRaises(Denied):
+            g.handle(CHAT, chat(temperature=1))
+        self.assertEqual(self.counts(), before)
+        self.assertEqual(len(self.sent), 1)
+        g.handle(CHAT, chat(temperature=0))
+        self.assertEqual(self.sent[-1][1]['temperature'], 0)
+        with self.assertRaises(Denied):
+            self.gateway(config(required_temperature=1))
+
+    def test_optional_temperature_preserves_old_configuration_and_attempt_bytes(self):
+        def historical_asdict(value):
+            result = asdict(value)
+            result.pop('required_temperature', None)
+            return result
+        # Simulate the historical serializer, never modify an immutable ledger.
+        with patch('apps.factory_lab.extension_gateway.asdict', historical_asdict):
+            old = self.gateway()
+            old.handle(CHAT, chat())
+        before = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        with sqlite3.connect(self.path) as db:
+            original = db.execute('SELECT value FROM configuration').fetchone()[0]
+        reopened = self.gateway()
+        self.assertEqual(hashlib.sha256(self.path.read_bytes()).hexdigest(), before)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT value FROM configuration').fetchone()[0], original)
+            self.assertNotIn('required_temperature', json.loads(original))
+        self.assertEqual(self.counts(), (1, 1_000_000))
+        with self.assertRaises(Denied):
+            self.gateway(config(required_temperature=0))
+        reopened.handle(CHAT, chat(temperature=1))
+        self.assertEqual(self.sent[-1][1]['temperature'], 1)
+
+    def test_required_temperature_validation_and_embedding_independence(self):
+        for value in (True, '0', -1, 3, float('nan'), float('inf')):
+            with self.subTest(value=value), self.assertRaises(Denied):
+                config(required_temperature=value).validate()
+        sent = []
+        def transport(route, wire, *args):
+            sent.append(json.loads(wire))
+            return Response(200, json.dumps({'data': [{'index': 0, 'embedding': [0.1]*2048}]}).encode())
+        self.gateway(config(required_temperature=0), transport).handle(EMBED,
+            {'model': 'openai/auto-ontology-embedding', 'input': 'source text'})
+        self.assertNotIn('temperature', sent[0])
+
     def test_settled_success_releases_unused_hold_but_keeps_raw_reservations(self):
         cfg=config(reservation_accounting='settled',total_nanodollars=1_500_000)
         g=self.gateway(cfg,transport=lambda *a:Response(200,b'{"choices":[],"usage":{"cost":0.0001}}'))

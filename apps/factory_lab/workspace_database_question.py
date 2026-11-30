@@ -86,7 +86,8 @@ def _strings(value):
 
 
 def ask(question, *, catalog, call, execute, checkpoint, check_cancel=None,
-        exploration_catalog=None, explore=None, source_catalog=None, source_execute=None):
+        exploration_catalog=None, explore=None, source_catalog=None, source_execute=None,
+        shared_context=None):
     """Run one planning call, or up to three with opt-in saved-source exploration.
 
     ``call(messages)`` returns a dict with content and optional safe ``receipt``.
@@ -100,6 +101,8 @@ def ask(question, *, catalog, call, execute, checkpoint, check_cancel=None,
     """
     if not isinstance(question, str) or not 1 <= len(question.strip()) <= 6000:
         raise ValueError('Question must contain 1..6000 characters')
+    from .question_source_context import normalize, fingerprint, NOTICE
+    shared_context = normalize(shared_context)
     if not isinstance(catalog, list) or len(catalog) > MAX_CATALOG:
         raise ValueError('Provide at most 20 approved query descriptors')
     exploration_enabled = exploration_catalog is not None and callable(explore)
@@ -130,6 +133,8 @@ def ask(question, *, catalog, call, execute, checkpoint, check_cancel=None,
              'catalog': catalog, 'catalog_sha256': hashlib.sha256(_json(catalog).encode()).hexdigest(),
              'model_responses': [], 'evidence': [], 'unresolved': [], 'answer': None,
              'citations': [], 'phase': 'catalog'}
+    if shared_context is not None:
+        trace['shared_source_context_sha256'] = fingerprint(shared_context)
 
     if exploration_enabled:
         trace['exploration_catalog'] = deepcopy(exploration_catalog)
@@ -142,6 +147,9 @@ def ask(question, *, catalog, call, execute, checkpoint, check_cancel=None,
             check_cancel()
 
     def model(prompt, packet, phase):
+        if shared_context is not None:
+            packet = {**packet, 'shared_source_context': deepcopy(shared_context)}
+            prompt += '\n' + NOTICE
         messages = [{'role': 'system', 'content': prompt},
                     {'role': 'user', 'content': _json(packet)}]
         size = len(_json(messages).encode())

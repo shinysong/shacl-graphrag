@@ -6,12 +6,88 @@ import time
 import unittest
 import threading
 import json
+import subprocess
 from http.client import HTTPConnection
 from apps.factory_lab.extension_gateway import Config, Model, Response, Denied
 from apps.factory_lab.shared_server import NoRetryGateway
 
 
 class NativeStopTests(unittest.TestCase):
+    def test_module_entrypoint_uses_canonical_gateway_owner_identity(self):
+        """Execute actual -m dispatch; intercept startup before any real service."""
+        with tempfile.TemporaryDirectory() as temporary:
+            probe = '''
+import sys,runpy
+sys.path.insert(0,sys.argv[1])
+from pathlib import Path
+import apps.factory_lab.shared_server as canonical
+from apps.factory_lab.native_operation_gateway import NativeOperationGateway
+def startup_probe():
+    owner=object.__new__(canonical.NoRetryGateway)
+    scope=NativeOperationGateway(owner,Path(sys.argv[2]))
+    assert scope.gateway is owner
+    print('canonical owner accepted')
+canonical.main=startup_probe
+runpy.run_module('apps.factory_lab.shared_server',run_name='__main__')
+'''
+            import sys
+            root=Path(__file__).resolve().parents[1]
+            process=subprocess.run([sys.executable,'-I','-c',probe,str(root),temporary],
+                cwd=temporary,env={'PATH':'/usr/bin:/bin','LANG':'C.UTF-8',
+                    'PYTHON_DOTENV_DISABLED':'1'},capture_output=True,text=True,timeout=10)
+            self.assertEqual(process.returncode,0,process.stderr)
+            self.assertIn('canonical owner accepted',process.stdout)
+
+    def test_native_query_and_passage_embedding_sdk_through_loopback(self):
+        """Real pinned SDK HTTP shape; vectors/provider remain authored offline fixtures."""
+        root=Path(__file__).resolve().parents[1]
+        upstream=root/'_workspace/extensions-20261119/upstream/auto-ontology'
+        python=root/'_workspace/extensions-20261119/auto-venv/bin/python'
+        if not python.is_file():
+            self.skipTest('Pinned optional upstream installation unavailable')
+        from apps.factory_lab.auto_ontology_bridge import UPSTREAM_COMMIT
+        pin=subprocess.run(['git','-C',str(upstream),'rev-parse','HEAD'],capture_output=True,text=True,check=True)
+        self.assertEqual(pin.stdout.strip(),UPSTREAM_COMMIT)
+        subprocess.run(['git','-C',str(upstream),'diff','--exit-code','HEAD','--'],capture_output=True,check=True)
+        from apps.factory_lab.extension_gateway_http import create_server
+        with tempfile.TemporaryDirectory() as temporary:
+            calls=[]
+            cfg=Config(models=(Model(alias='openai/auto-ontology-embedding',actual_id='offline/embedding',kind='embedding',provider='offline',input_nanodollars_per_token=1,output_nanodollars_per_token=0,max_input_tokens=100,max_output_tokens=0,verification='offline SDK fixture'),),call_cap=10,per_call_nanodollars=100,total_nanodollars=1000,deadline_epoch=time.time()+60,timeout_seconds=1,max_request_bytes=4096,max_response_bytes=65536)
+            def transport(route,raw,*args):
+                payload=json.loads(raw);calls.append(payload)
+                self.assertNotIn('input_type',payload)
+                self.assertNotIn('truncate',payload)
+                self.assertNotIn('modality',payload)
+                self.assertEqual(payload['dimensions'],2048)
+                return Response(200,json.dumps({'object':'list','model':'offline/embedding','data':[{'object':'embedding','index':0,'embedding':[.1]*2048}],'usage':{'prompt_tokens':3,'total_tokens':3}}).encode())
+            gateway=NoRetryGateway(Path(temporary)/'native.sqlite',cfg,'offline-secret',transport)
+            server=create_server(gateway,'offline-dummy-token-123456')
+            thread=threading.Thread(target=server.serve_forever);thread.start()
+            probe='''
+import sys
+sys.path.insert(0,sys.argv[1])
+import dotenv
+dotenv.load_dotenv=lambda *a,**kw:False
+from auto_ontology.utils.embedding import EmbedParams,embed_texts
+p=EmbedParams(model_name='openai/auto-ontology-embedding',embed_invoke_url=sys.argv[2],api_key='offline-dummy-token-123456',request_timeout_s=5)
+for role,text in [('passage','Stored field description'),('query','Find stock')]:
+    rows=embed_texts([text],p,role,retries=0)
+    assert len(rows)==1 and len(rows[0])==2048
+print('native SDK query and passage accepted')
+'''
+            try:
+                env={'PATH':'/usr/bin:/bin','LANG':'C.UTF-8','PYTHON_DOTENV_DISABLED':'1','PYTHONNOUSERSITE':'1'}
+                process=subprocess.run([str(python),'-I','-c',probe,str(upstream),f'http://127.0.0.1:{server.server_port}/v1'],cwd=temporary,env=env,capture_output=True,text=True,timeout=30)
+                self.assertEqual(process.returncode,0,process.stderr[-4000:])
+                self.assertEqual(len(calls),2)
+                self.assertEqual([p['input'] for p in calls],[['Stored field description'],['Find stock']])
+                for role in ('document','QUERY',None,[],{}):
+                    with self.subTest(role=role),self.assertRaises(Denied):
+                        gateway.handle('/v1/embeddings',{'model':'openai/auto-ontology-embedding','input':['invalid'],'input_type':role})
+                self.assertEqual(len(calls),2)
+            finally:
+                server.shutdown();server.server_close();thread.join();gateway.close()
+
     def test_korean_request_is_cached_separately_from_legacy_english(self):
         with tempfile.TemporaryDirectory() as temporary:
             ledger=Path(temporary)/'native.sqlite';sent=[]
@@ -179,3 +255,181 @@ class NativeStopTests(unittest.TestCase):
             self.assertEqual(len(calls),1)
             with sqlite3.connect(ledger) as db:self.assertEqual(db.execute('SELECT count(*) FROM attempts').fetchone()[0],1)
             again.close()
+
+
+def test_operation_attribution_is_atomic_and_cross_operation_cache_is_free(tmp_path):
+    from dataclasses import replace
+    ledger = tmp_path/'native.sqlite'; observed = []
+    def transport(*args):
+        with sqlite3.connect(ledger) as db:
+            observed.extend(db.execute('SELECT operation FROM attempt_operations').fetchall())
+        return Response(200, b'{"usage":{"cost":0.000000001,"prompt_tokens":3}}')
+    cfg = replace(NativeStopTests.config(), reservation_accounting='settled')
+    gateway = NoRetryGateway(ledger, cfg, 'offline-secret', transport)
+    try:
+        gateway.handle('/v1/chat/completions', NativeStopTests.payload(), operation_id='a'*32)
+        gateway.handle('/v1/chat/completions', NativeStopTests.payload(), operation_id='b'*32)
+        assert observed == [('a'*32,)]  # linked before transport, not inferred by time window
+        a, b = gateway.operation_usage('a'*32), gateway.operation_usage('b'*32)
+        assert (a['attempts'], a['used'], a['reported'], a['held']) == (1, 1, 1, 0)
+        assert a['provider_attempts'][0]['usage']['prompt_tokens'] == 3
+        assert (b['attempts'], b['used'], b['reported']) == (0, 0, 0)
+        assert len(b['cache_uses']) == 1 and b['provider_attempts'] == []
+        with sqlite3.connect(ledger) as db:
+            import pytest
+            with pytest.raises(sqlite3.IntegrityError):
+                db.execute("UPDATE attempt_operations SET operation=?", ('c'*32,))
+    finally:
+        gateway.close()
+
+
+def test_failed_attempt_keeps_operation_hold_and_retry_never_spends_again(tmp_path):
+    from dataclasses import replace
+    import pytest
+    sent = []
+    gateway = NoRetryGateway(tmp_path/'native.sqlite',
+        replace(NativeStopTests.config(), reservation_accounting='settled'), 'offline-secret',
+        lambda *a: (sent.append(True) or Response(500, b'{"error":"offline"}')))
+    try:
+        with pytest.raises(Denied):
+            gateway.handle('/v1/chat/completions', NativeStopTests.payload(), operation_id='a'*32)
+        with pytest.raises(Denied):
+            gateway.handle('/v1/chat/completions', NativeStopTests.payload(), operation_id='b'*32)
+        assert len(sent) == 1
+        a, b = gateway.operation_usage('a'*32), gateway.operation_usage('b'*32)
+        assert (a['attempts'], a['held'], a['used']) == (1, 200, 200)
+        assert a['provider_attempts'][0]['error'] == 'Denied'
+        assert b['attempts'] == 0
+    finally:
+        gateway.close()
+
+
+def test_invalid_operation_cannot_reuse_cache_or_spend(tmp_path):
+    import pytest
+    sent = []
+    gateway = NoRetryGateway(tmp_path/'native.sqlite', NativeStopTests.config(), 'offline-secret',
+        lambda *a:(sent.append(True) or Response(200,b'{"usage":{"cost":0}}')))
+    try:
+        gateway.handle('/v1/chat/completions', NativeStopTests.payload())  # legacy unattributed
+        for operation in ('../escape', 'a'*31, True, '', 'A'*32):
+            with pytest.raises(Denied):
+                gateway.handle('/v1/chat/completions', NativeStopTests.payload(), operation_id=operation)
+        assert len(sent) == 1
+        assert gateway.operation_usage('a'*32)['attempts'] == 0
+    finally:
+        gateway.close()
+
+
+def _scope_gateway(tmp_path, transport):
+    from dataclasses import replace
+    embedding = Model('openai/auto-ontology-embedding', 'offline/embed', 'embedding', 'offline',
+                      1, 0, 100, 0, 'offline fixture', reservation_nanodollars=100)
+    cfg = replace(NativeStopTests.config(), models=(*NativeStopTests.config().models, embedding),
+                  max_response_bytes=1000000, reservation_accounting='settled')
+    return NoRetryGateway(tmp_path/'native.sqlite', cfg, 'offline-secret', transport)
+
+
+def _scope_post(config, payload):
+    from urllib.parse import urlsplit
+    parsed = urlsplit(config['endpoint'])
+    conn = HTTPConnection(parsed.hostname, parsed.port, timeout=3)
+    try:
+        conn.request('POST', '/v1/chat/completions', json.dumps(payload),
+            {'Content-Type':'application/json', 'Authorization':'Bearer '+config['token']})
+        response = conn.getresponse()
+        return response.status, response.read()
+    finally:
+        conn.close()
+
+
+def test_borrowed_scope_http_uses_owned_budget_and_retains_private_cost(tmp_path):
+    from apps.factory_lab.native_operation_gateway import NativeOperationGateway
+    import pytest
+    sent = []
+    gateway = _scope_gateway(tmp_path, lambda *a:(sent.append(True) or Response(200,b'{"usage":{"cost":0.000000001}}')))
+    scopes = NativeOperationGateway(gateway, tmp_path/'operations')
+    try:
+        with scopes.open('a'*32) as config:
+            assert _scope_post(config, NativeStopTests.payload())[0] == 200
+            # Browser/SDK payload cannot select an attributed operation ID.
+            assert _scope_post(config, NativeStopTests.payload() | {'operation_id':'b'*32})[0] == 400
+        receipt = scopes.receipt('a'*32)
+        assert receipt['status'] == 'closed'
+        assert receipt['usage']['attempts'] == 1 and receipt['usage']['reported'] == 1
+        assert 'offline-secret' not in json.dumps(receipt) and config['token'] not in json.dumps(receipt)
+        with pytest.raises(FileExistsError):
+            with scopes.open('a'*32): pass
+        with scopes.open('b'*32) as config:
+            assert _scope_post(config, NativeStopTests.payload())[0] == 200
+        assert scopes.receipt('b'*32)['usage']['attempts'] == 0
+        assert len(scopes.receipt('b'*32)['usage']['cache_uses']) == 1
+        assert len(sent) == 1  # borrowed scope did not reset campaign or close owner
+    finally:
+        gateway.close()
+
+
+def test_embedding_batch_partial_failure_attributed_per_text(tmp_path):
+    import pytest
+    sent = []
+    def transport(*a):
+        sent.append(True)
+        if len(sent) == 2: return Response(500, b'{"error":"offline"}')
+        return Response(200, json.dumps({'data':[{'index':0,'embedding':[0.0]*2048}],
+                                       'usage':{'cost':0.000000001}}).encode())
+    gateway = _scope_gateway(tmp_path, transport)
+    try:
+        with pytest.raises(Denied):
+            gateway.handle('/v1/embeddings', {'model':'openai/auto-ontology-embedding',
+                'input':['first','second','third']}, operation_id='a'*32)
+        usage = gateway.operation_usage('a'*32)
+        assert len(sent) == 2 and usage['attempts'] == 2
+        assert usage['reported'] == 1 and usage['held'] == 100 and usage['used'] == 101
+        assert usage['unresolved_attempts'] == 0
+    finally:
+        gateway.close()
+
+
+def test_operation_usage_keeps_inflight_reservation(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    started, release = threading.Event(), threading.Event()
+    def transport(*a):
+        started.set(); assert release.wait(3)
+        return Response(200,b'{"usage":{"cost":0.000000001}}')
+    gateway = _scope_gateway(tmp_path, transport)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(gateway.handle, '/v1/chat/completions', NativeStopTests.payload(), operation_id='a'*32)
+            assert started.wait(2)
+            usage = gateway.operation_usage('a'*32)
+            assert usage['unresolved_attempts'] == 1 and usage['held'] == 200
+            release.set(); future.result(timeout=3)
+        assert gateway.operation_usage('a'*32)['unresolved_attempts'] == 0
+    finally:
+        release.set(); gateway.close()
+
+
+def test_closing_signal_rejects_queued_request_before_inflight_drain(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from apps.factory_lab.native_operation_gateway import _Borrowed
+    import pytest
+    started, release = threading.Event(), threading.Event(); sent = []
+    def transport(*a):
+        sent.append(True); started.set(); assert release.wait(3)
+        return Response(200,b'{"usage":{"cost":0.000000001}}')
+    gateway = _scope_gateway(tmp_path, transport)
+    borrowed = _Borrowed(gateway)
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            running = pool.submit(borrowed.handle, '/v1/chat/completions', NativeStopTests.payload(), operation_id='a'*32)
+            assert started.wait(2)
+            queued = pool.submit(borrowed.handle, '/v1/chat/completions',
+                NativeStopTests.payload() | {'max_tokens':9}, operation_id='a'*32)
+            closing = pool.submit(borrowed.close)
+            assert borrowed.closed.wait(2)  # closure signalled while first still blocked
+            assert not closing.done()
+            release.set(); running.result(timeout=3); closing.result(timeout=3)
+            with pytest.raises(Denied): queued.result(timeout=3)
+        assert len(sent) == 1
+        assert gateway.operation_usage('a'*32)['attempts'] == 1
+    finally:
+        release.set(); gateway.close()

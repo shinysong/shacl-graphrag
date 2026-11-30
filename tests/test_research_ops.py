@@ -273,8 +273,8 @@ class NativeOpsTests(unittest.TestCase):
         for forbidden in ('import httpx', 'import openai', 'OPENROUTER_API_KEY', 'codex exec'):
             self.assertNotIn(forbidden, source)
         self.assertNotEqual(ops.WORK, ROOT / '_workspace/research-ops')
-        self.assertEqual(set(ops.CHECKS), {
-            'source-query-tests', 'database-example-tests', 'workspace-exploration-tests', 'shared-workspace-tests', 'workspace-extension-pytest', 'factory-lab-tests', 'factory-diagnostic-tests',
+        self.assertEqual(set(ops.CHECKS), {'database-preview-tests', 'native-comparison-input-tests', 'native-comparison-launch-tests', 'native-comparison-factory-tests', 'comparison-campaign-tests', 'native-comparison-runner-tests', 'native-result-ui-tests',
+            'workspace-ui-syntax', 'auto-ontology-question-tests', 'source-query-tests', 'database-example-tests', 'workspace-exploration-tests', 'shared-workspace-tests', 'workspace-extension-pytest', 'factory-lab-tests', 'factory-diagnostic-tests',
             'factory-diagnostic-execution-tests', 'factory-branching-tests',
             'factory-planning-tests', 'factory-rdf-tests',
             'factory-complexity-tests', 'factory-campaign-tests',

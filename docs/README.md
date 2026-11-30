@@ -3,6 +3,8 @@
 | Path | Purpose |
 | --- | --- |
 | [index.md](index.md) | Lab home |
+| [setup/demo-quickstart.md](setup/demo-quickstart.md) | 데모 설치·Docker·예제 실행 |
+| [setup/demo-architecture.md](setup/demo-architecture.md) | 데모 코드 구조와 실행 경로 |
 | [experiments/specification.md](experiments/specification.md) | Experiment protocol |
 | [experiments/records/index.md](experiments/records/index.md) | Recorded runs |
 | [journal/index.md](journal/index.md) | Research journal |

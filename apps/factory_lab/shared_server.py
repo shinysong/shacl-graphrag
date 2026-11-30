@@ -24,10 +24,10 @@ from urllib.parse import urlsplit
 from .public_server import Handler, make_server, STATIC
 from .public_runtime import Demo, PublicGateway
 from .shared_access import AccessStore, AccessConfig, AccessError, QuotaExceeded
-from .extension_gateway import Gateway, Denied, ledger_totals
+from .extension_gateway import Gateway, Denied, ledger_totals, validate_operation_id
 
 COOKIE = '__Host-factory_session'
-PAID_ACTIONS = {'ask', 'suggest', 'extension_localize'}
+PAID_ACTIONS = {'ask', 'suggest', 'extension_localize', 'native_apply'}
 
 
 class NoRetryGateway(Gateway):
@@ -85,7 +85,8 @@ class NoRetryGateway(Gateway):
                 'next_chat_reservation_usd': f'{required / 1_000_000_000:.9f}',
                 'scope': 'first_chat_capacity_not_whole_run_or_account_balance'}
 
-    def handle(self, route, payload):
+    def handle(self, route, payload, *, operation_id=None):
+        validate_operation_id(operation_id)
         if route == '/v1/chat/completions' and self.description_language == 'ko':
             if not isinstance(payload,dict) or not isinstance(payload.get('messages'),list):
                 raise Denied('Native chat messages required')
@@ -106,7 +107,7 @@ class NoRetryGateway(Gateway):
                 raise Denied('Native embedding batch exceeds 32 nonempty texts')
             rows, tokens, model = [], 0, None
             for index, text in enumerate(inputs):
-                response = self.handle(route, payload | {'input': [text]})
+                response = self.handle(route, payload | {'input': [text]}, operation_id=operation_id)
                 body = json.loads(response.body)
                 rows.append(body['data'][0] | {'index': index})
                 tokens += body.get('usage', {}).get('prompt_tokens', 0)
@@ -124,6 +125,7 @@ class NoRetryGateway(Gateway):
                 row = db.execute('SELECT state,status,body FROM requests WHERE digest=?', (digest,)).fetchone()
                 if row and row[0] == 'completed':
                     db.execute('UPDATE requests SET hits=hits+1 WHERE digest=?', (digest,))
+                    self.record_cache_use(operation_id, digest, Response(row[1], row[2]))
                     return Response(row[1], row[2])
             if stop.exists() or row:
                 raise Denied('Native paid traffic stopped; operator inspection required')
@@ -131,7 +133,7 @@ class NoRetryGateway(Gateway):
                 db.execute('PRAGMA synchronous=FULL')
                 db.execute("INSERT INTO requests(digest,state) VALUES(?,'running')", (digest,))
             try:
-                response = super().handle(route, payload)
+                response = super().handle(route, payload, operation_id=operation_id)
                 raw = response.body.replace(self._secret.encode(), b'[REDACTED]')
                 with sqlite3.connect(self.cache) as db:
                     db.execute('PRAGMA synchronous=FULL')
@@ -512,6 +514,16 @@ def main(argv=None):
                     receipt['failure_reason'] = 'Native model work failed or was not observed; export is not semantic success'
             return receipt
         extension = SharedExtensions(server.workspace, registry, invocation, directory/'native')
+        if op.get('questions') is not None:
+            if gateway is None:
+                raise ValueError('Native questions require the existing owned campaign gateway')
+            from .native_operation_gateway import NativeOperationGateway
+            from .native_question_runtime import NativeQuestionRuntime
+            scopes = NativeOperationGateway(gateway, directory/'native-operation-gateway')
+            server.workspace.native_questions = NativeQuestionRuntime(server.workspace, registry,
+                configuration=op['questions'], reference_root=directory/'native',
+                output_root=directory/'native-questions', upstream_root=op['root'],
+                python_executable=op['python'], operator_config=operator, operation_gateway=scopes)
     operator_path = directory/'operator-test.key'
     if not operator_path.exists():
         fd = os.open(operator_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -545,4 +557,8 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    main()
+    # Keep gateway class identity canonical when launched with ``python -m``.
+    # NativeOperationGateway imports this package module for its owner check;
+    # constructing an owner from the separate __main__ class would fail it.
+    from apps.factory_lab.shared_server import main as canonical_main
+    canonical_main()

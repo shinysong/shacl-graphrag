@@ -1,0 +1,52 @@
+{
+  "date": "2026-11-25",
+  "scope": "One actual authored shop aggregate after approved descriptions indexed; not three-domain comparison or answer-improvement study.",
+  "upstream_commit": "ee42eff638ebd136c1c4fe4ab290785f912bb4bc",
+  "upstream_license": "Apache-2.0",
+  "api": "pipeline.create_steps/run_steps",
+  "meaning_application": "reviewed_overlay",
+  "source_sha256": "0849963188f30f1b5342924f1368d6e12b442848838bc0b04f1586d4854d4485",
+  "final_sql": "SELECT COUNT(*) AS product_count, SUM(available) AS total_available\nFROM products",
+  "answer_rows": [
+    {
+      "product_count": 6,
+      "total_available": 79
+    }
+  ],
+  "posthoc_check": "Read-only source Python len/sum matched after execution; not supplied to runtime/repair.",
+  "paid_attempts": 8,
+  "paid_attempt_breakdown": {
+    "chat": 6,
+    "embedding": 2
+  },
+  "reported_nanodollars": 10483935,
+  "unresolved_reservations": 0,
+  "temperature_zero_verified": false,
+  "review": {
+    "profile": "rdfs",
+    "derived_classifications": 1,
+    "axiom": "Row subClassOf Observation",
+    "business_python_shacl": "not_assessed",
+    "certificate": "not_run",
+    "additional_model_calls": 0,
+    "original_answer_changed": false,
+    "source_integrity_reads_may_include_schema_samples": true
+  },
+  "browser": {
+    "widths": [
+      1440,
+      390
+    ],
+    "saved_aggregate_and_rule_history": true,
+    "browser_model_calls": 0,
+    "page_errors": [],
+    "horizontal_overflow": false
+  },
+  "not_established": [
+    "3-domainpairedcomparison",
+    "answerimprovement",
+    "temperaturezero",
+    "meaningmappingsemantictruth",
+    "generalSHACLbusinessvalidation"
+  ]
+}

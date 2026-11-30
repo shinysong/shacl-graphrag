@@ -18,7 +18,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from .extension_gateway import Denied, Gateway, Response
+from .extension_gateway import Denied, Gateway, Response, validate_operation_id
 
 ROUTES = frozenset({'/v1/chat/completions', '/v1/embeddings'})
 
@@ -175,7 +175,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._reply(400, _error_body('invalid or incomplete JSON', 'invalid_request'))
             return
         try:
-            result = self.server.gateway.handle(self.path, payload)
+            if self.server.operation_id is None:
+                result = self.server.gateway.handle(self.path, payload)
+            else:
+                result = self.server.gateway.handle(self.path, payload, operation_id=self.server.operation_id)
         except Denied as exc:
             # Core messages are controlled, but never expose exception detail to child.
             budget = str(exc) in {'campaign reservation limit reached', 'campaign deadline reached'}
@@ -190,8 +193,9 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def create_server(gateway: Gateway, dummy_token: str, *, concurrency: int = 1,
-                  client_timeout: float = 15) -> ThreadingHTTPServer:
+                  client_timeout: float = 15, operation_id=None) -> ThreadingHTTPServer:
     """Bind an ephemeral IPv4 loopback port; caller owns serve/shutdown lifecycle."""
+    validate_operation_id(operation_id)
     if (not isinstance(dummy_token, str) or len(dummy_token) < 16
             or not dummy_token.isascii() or any(c.isspace() for c in dummy_token)
             or dummy_token == gateway._secret):
@@ -202,6 +206,7 @@ def create_server(gateway: Gateway, dummy_token: str, *, concurrency: int = 1,
         raise Denied('bounded client timeout required')
     server = _Server(('127.0.0.1', 0), _Handler)
     server.gateway = gateway
+    server.operation_id = operation_id
     server.dummy_token = dummy_token
     server.slots = threading.BoundedSemaphore(concurrency)
     server.client_timeout = client_timeout

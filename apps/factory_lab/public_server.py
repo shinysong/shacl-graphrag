@@ -76,9 +76,9 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= maximum: raise ValueError('Body size')
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict): raise ValueError('Object required')
-            # Progress reads and a narrow durable cancellation signal bypass the
-            # execution lock. Both retain the same origin/token checks above.
-            if self.path=='/api/workspace' and body.get('action') in ('progress','cancel'):
+            # Progress, immutable source previews and a narrow cancellation signal
+            # bypass the execution lock. All retain origin/token checks above.
+            if self.path=='/api/workspace' and body.get('action') in ('progress','cancel','database_preview'):
                 try:return self.send(self.server.workspace.handle(body))
                 except ValueError as exc:return self.send({'error':str(exc)[:1000]},400)
             if self.path in ('/api/preparation','/api/workspace'):
@@ -131,7 +131,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(demo, port=9261, commerce_data=None, workspace_model_proposals=False, workspace_questions=False,
-                workspace_reasoner_binary=None, workspace_database_registry=None, workspace_document_registry=None):
+                workspace_reasoner_binary=None, workspace_database_registry=None, workspace_document_registry=None,
+                workspace_native_questions=None):
     from .preparation_service import PreparationService
     from .workspace_service import WorkspaceService
     from .commerce import DEFAULT, load
@@ -172,7 +173,8 @@ def make_server(demo, port=9261, commerce_data=None, workspace_model_proposals=F
                                         proposal_gateway=demo.gateway if workspace_model_proposals else None,
                                         question_gateway=demo.gateway if workspace_questions else None,
                                         local_reasoner=reasoner,
-                                        database_registry=database_registry, source_documents=source_documents)
+                                        database_registry=database_registry, source_documents=source_documents,
+                                        native_questions=workspace_native_questions)
     server.token = secrets.token_hex(32)
     return server
 

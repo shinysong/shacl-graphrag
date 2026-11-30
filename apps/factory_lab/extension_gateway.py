@@ -7,8 +7,10 @@ retain the full hold, including crashes. SQLite is append-only at application le
 Transport is injected and must make exactly one request, with no redirects or retries,
 respect its timeout and cap response bytes. No real transport is supplied here.
 
-Embedding adaptation removes NVIDIA input_type/truncate/modality only after checking
-expected values; requests genuine dimensions=2048 and rejects mismatched vectors. It
+Embedding adaptation accepts NVIDIA query/passage roles, then removes their
+input_type/truncate/modality fields for the configured symmetric OpenAI embedding
+endpoint. This is not NVIDIA asymmetric embedding equivalence. It requests genuine
+dimensions=2048 and rejects mismatched vectors. It
 never pads/truncates vectors. Child receives fakekey and a loopback HTTP endpoint only;
 this adapter does not provide child network isolation.
 """
@@ -20,6 +22,7 @@ import hashlib
 import fcntl
 import json
 import math
+import re
 import sqlite3
 import time
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
@@ -29,6 +32,11 @@ from typing import Callable
 
 class Denied(ValueError):
     """Terminal local refusal; caller should stop its run, not retry."""
+
+
+def validate_operation_id(value):
+    if value is not None and (not isinstance(value, str) or not re.fullmatch(r'[a-f0-9]{32}', value)):
+        raise Denied('invalid operation identifier')
 
 
 def _json(value):
@@ -42,6 +50,10 @@ def _positive(value):
 def ledger_totals(db, mode='fixed'):
     """Never rewrite reservations; settle only successful, cost-known responses."""
     rows = db.execute('SELECT a.reserved,c.status,c.usage,c.error FROM attempts a LEFT JOIN completions c ON c.attempt=a.id').fetchall()
+    return _account_rows(rows, mode)
+
+
+def _account_rows(rows, mode):
     raw = used = reported = held = 0
     for reservation, status, usage, error in rows:
         raw += reservation
@@ -100,8 +112,14 @@ class Config:
     chat_attempt_cap: int = 0
     embedding_attempt_cap: int = 0
     reservation_accounting: str = 'fixed'
+    required_temperature: float | None = None
 
     def validate(self):
+        if self.required_temperature is not None and (
+                type(self.required_temperature) not in (int, float) or
+                not math.isfinite(self.required_temperature) or
+                not 0 <= self.required_temperature <= 2):
+            raise Denied('invalid required temperature')
         if self.reservation_accounting not in ('fixed', 'settled'):
             raise Denied('unsupported reservation accounting')
         if not self.models or len({m.alias for m in self.models}) != len(self.models):
@@ -190,8 +208,13 @@ class Gateway:
                 CREATE TABLE IF NOT EXISTS completions (
                   attempt INTEGER PRIMARY KEY REFERENCES attempts(id), finished REAL NOT NULL,
                   status INTEGER, response BLOB, usage TEXT, error TEXT);
+                CREATE TABLE IF NOT EXISTS attempt_operations (
+                  attempt INTEGER PRIMARY KEY REFERENCES attempts(id), operation TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS operation_cache_uses (
+                  id INTEGER PRIMARY KEY, operation TEXT NOT NULL, digest TEXT NOT NULL,
+                  response_sha256 TEXT NOT NULL, observed REAL NOT NULL);
             ''')
-            for table in ("configuration", "attempts", "completions"):
+            for table in ("configuration", "attempts", "completions", "attempt_operations", "operation_cache_uses"):
                 for action in ("UPDATE", "DELETE"):
                     db.execute(f"CREATE TRIGGER IF NOT EXISTS no_{action}_{table} BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT, 'immutable ledger'); END")
             db.execute("BEGIN IMMEDIATE")
@@ -200,6 +223,9 @@ class Gateway:
             previous = json.loads(existing[0]) if existing else None
             if previous is not None:
                 previous.setdefault('reservation_accounting', 'fixed')
+                # Compare old records in memory only. Historical configuration
+                # bytes, reservations and attempts remain immutable.
+                previous.setdefault('required_temperature', None)
             if existing and _json(previous) != frozen:
                 raise Denied("ledger configuration is frozen")
             db.execute("INSERT OR IGNORE INTO configuration VALUES (1, ?)", (frozen,))
@@ -268,7 +294,10 @@ class Gateway:
                 inputs = [inputs]
             if not isinstance(inputs, list) or len(inputs) != 1 or not all(isinstance(x, str) and x for x in inputs):
                 raise Denied("embedding requires exactly one nonempty text")
-            for key, expected in (("input_type", "passage"), ("truncate", "END"), ("modality", "text")):
+            if "input_type" in body and body["input_type"] not in ("query", "passage"):
+                raise Denied("unsupported NVIDIA embedding setting")
+            body.pop("input_type", None)
+            for key, expected in (("truncate", "END"), ("modality", "text")):
                 if key in body and body[key] != expected:
                     raise Denied("unsupported NVIDIA embedding setting")
                 body.pop(key, None)
@@ -309,6 +338,10 @@ class Gateway:
             for key, low, high in (("temperature", 0, 2), ("top_p", 0, 1)):
                 if key in body and (type(body[key]) not in (int, float) or not low <= body[key] <= high):
                     raise Denied("sampling setting denied")
+            if self.config.required_temperature is not None:
+                if 'temperature' in body and body['temperature'] != self.config.required_temperature:
+                    raise Denied('temperature differs from frozen campaign setting')
+                body['temperature'] = self.config.required_temperature
         if set(payload) - allowed:
             raise Denied("unsupported request settings")
         body["model"] = m.actual_id
@@ -325,7 +358,8 @@ class Gateway:
         # of JSON size, schema transformation, actual usage and requested output.
         return m, original, wire
 
-    def handle(self, route: str, payload: dict) -> Response:
+    def handle(self, route: str, payload: dict, *, operation_id=None) -> Response:
+        validate_operation_id(operation_id)
         m, original, wire = self._prepare(route, payload)
         reservation = m.reservation_nanodollars or self.config.per_call_nanodollars
         with self._db() as db:
@@ -346,6 +380,8 @@ class Gateway:
             cursor = db.execute("INSERT INTO attempts(started,route,alias,model,original,request,sha256,reserved) VALUES(?,?,?,?,?,?,?,?)",
                 (now, route, m.alias, m.actual_id, original, wire.decode(), hashlib.sha256(wire).hexdigest(), reservation))
             attempt = cursor.lastrowid
+            if operation_id is not None:
+                db.execute('INSERT INTO attempt_operations VALUES(?,?)', (attempt, operation_id))
         # Reservation committed with FULL synchronous before any transport invocation.
         response = None
         usage = None
@@ -397,3 +433,40 @@ class Gateway:
                     or Decimal(str(cost)) * 1_000_000_000 > reservation):
                 raise Denied('unconfirmed cost or campaign overage; reservation retained')
         return response
+
+    def record_cache_use(self, operation_id, request_digest, response):
+        """A reused response is observed usage, never a new provider charge."""
+        validate_operation_id(operation_id)
+        if operation_id is None:
+            return
+        with self._db() as db:
+            db.execute('INSERT INTO operation_cache_uses(operation,digest,response_sha256,observed) VALUES(?,?,?,?)',
+                (operation_id, request_digest, hashlib.sha256(response.body).hexdigest(), self.clock()))
+
+    def operation_usage(self, operation_id):
+        """Current attributed attempts, including unfinished/failed holds.
+
+        Existing unattributed history remains campaign-wide. Cached response token
+        usage is not added to provider totals. Amounts are nanodollars.
+        """
+        validate_operation_id(operation_id)
+        if operation_id is None:
+            raise Denied('explicit operation identifier required')
+        with self._db() as db:
+            rows = db.execute('''SELECT a.id,a.reserved,a.route,a.model,c.status,c.usage,c.error,c.attempt
+                FROM attempts a JOIN attempt_operations o ON o.attempt=a.id
+                LEFT JOIN completions c ON c.attempt=a.id WHERE o.operation=? ORDER BY a.id''',
+                (operation_id,)).fetchall()
+            cached = db.execute('SELECT digest,response_sha256 FROM operation_cache_uses WHERE operation=? ORDER BY id',
+                                (operation_id,)).fetchall()
+        totals = _account_rows([(r[1], r[4], r[5], r[6]) for r in rows],
+                               self.config.reservation_accounting)
+        return {'format': 'native-operation-usage-1', 'operation_id': operation_id,
+            'scope': 'new_attributed_provider_attempts_and_separate_cache_uses',
+            'accounting': self.config.reservation_accounting, 'units': 'nanodollars',
+            **totals, 'unresolved_attempts': sum(r[7] is None for r in rows),
+            'attempt_ids': [r[0] for r in rows],
+            'provider_attempts': [{'id': r[0], 'route': r[2], 'model': r[3],
+                'status': r[4], 'usage': json.loads(r[5]) if r[5] else None,
+                'error': r[6]} for r in rows],
+            'cache_uses': [{'request_digest': r[0], 'response_sha256': r[1]} for r in cached]}

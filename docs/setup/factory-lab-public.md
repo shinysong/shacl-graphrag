@@ -1,5 +1,7 @@
 # Factory Lab local demo
 
+이 문서는 기존 제조 연구 화면(`/`)의 고정 질의·유료 실행 설정을 설명합니다. 현재 자료실·DB 예제·Docker 실행은 [단계별 실행 안내](demo-quickstart.md), NVIDIA가 SQL을 생성하는 별도 경로는 [실행기 안내](native-db-question.md)를 확인하세요.
+
 Factory Lab turns a compound factory question into a plan of reusable fixed queries, executes that plan against a small local RDF graph, and displays the answer with evidence and unresolved requirements. It is an exploratory software demo over fictional factory data, not an industrial approval system.
 
 For CSV/policy onboarding, persistent review and the separate two-call workspace question path, see the [operations workspace guide](workspace.md). The three-call sequence below describes the original `/` research screen.

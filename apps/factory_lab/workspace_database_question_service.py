@@ -125,6 +125,7 @@ def build_catalog(service, row, report, cancel):
 
 
 def handle(service, body, row):
+    from .question_source_context import for_workspace, unchanged, fingerprint
     question = body['question']
     if not isinstance(question, str) or not 1 <= len(question.strip()) <= 6000:
         raise ValueError('Question must contain 1..6000 characters')
@@ -137,6 +138,7 @@ def handle(service, body, row):
              'workspace': _binding(row), 'phase': 'catalog', 'evidence': [],
              'answer': None, 'catalog_preflight': {}, 'child_operations': []}
     cancel = cancellation_callback(store, op['id'])
+    shared_context = None
 
     def checkpoint(value):
         trace.update(deepcopy(value))
@@ -145,6 +147,7 @@ def handle(service, body, row):
     def model_call(messages):
         check_cancel(cancel)
         _current(service, row)
+        unchanged(service, row, shared_context)
         gateway = service.question_gateway
         receipt_call = getattr(gateway, 'call_with_receipt', None)
         response = (receipt_call(op['id'], messages) if callable(receipt_call) else
@@ -153,6 +156,12 @@ def handle(service, body, row):
             _current(service, row)
         except ValueError:
             trace['response_after_revision_change'] = deepcopy(response)
+            checkpoint({})
+            raise
+        try:
+            unchanged(service, row, shared_context)
+        except ValueError:
+            trace['response_after_context_change'] = deepcopy(response)
             checkpoint({})
             raise
         return response
@@ -229,6 +238,11 @@ def handle(service, body, row):
     try:
         checkpoint({})
         check_cancel(cancel)
+        _current(service, row)
+        shared_context = for_workspace(service, row)
+        if shared_context is not None:
+            trace['shared_source_context_sha256'] = fingerprint(shared_context)
+            checkpoint({})
         if service.question_gateway is None:
             raise ValueError('Question model is not enabled on this server')
         config = service.question_gateway.config
@@ -245,9 +259,11 @@ def handle(service, body, row):
         coordinator.ask(question, catalog=catalog, call=model_call, execute=execute,
                         checkpoint=checkpoint, check_cancel=lambda: check_cancel(cancel),
                         exploration_catalog=exploration.catalog(row['draft']), explore=explore,
-                        source_catalog=source_catalog,source_execute=source_execute)
+                        source_catalog=source_catalog,source_execute=source_execute,
+                        shared_context=shared_context)
         check_cancel(cancel)
         _current(service, row)
+        unchanged(service, row, shared_context)
         store.finish(op['id'], 'completed', result=trace)
     except (ExecutionCancelled, ChildCancelled) as exc:
         store.finish(op['id'], 'cancelled', result=trace, error=str(exc)[:1000])

@@ -1,0 +1,65 @@
+{
+  "status": "observed_one_actual_episode",
+  "operation_id": "8e44c8b3466982aaf5a259a5aed7ecec",
+  "upstream_commit": "ee42eff638ebd136c1c4fe4ab290785f912bb4bc",
+  "source_sha256": "0849963188f30f1b5342924f1368d6e12b442848838bc0b04f1586d4854d4485",
+  "question": "주문 가능한 수량이 남은 상품을 알려주세요",
+  "catalog": "native_catalog_only; local reviewed edits not applied",
+  "result_rows": [
+    {
+      "sku": "P-101",
+      "name": "면 티셔츠",
+      "available": 12
+    },
+    {
+      "sku": "P-103",
+      "name": "캔버스 가방",
+      "available": 7
+    },
+    {
+      "sku": "P-104",
+      "name": "노트",
+      "available": 21
+    },
+    {
+      "sku": "P-105",
+      "name": "볼펜",
+      "available": 34
+    },
+    {
+      "sku": "P-106",
+      "name": "텀블러",
+      "available": 5
+    }
+  ],
+  "source_table_rows": 6,
+  "posthoc_check": "After execution only: read-only complete products table then independent Python available>0 filter. No expected rows or SQL given to model. Saved final result matches all five qualifying source rows.",
+  "sql_executions": 3,
+  "native_status": "executed_rows",
+  "cost": {
+    "accounting": "settled",
+    "attempts": 9,
+    "cache_uses": 11,
+    "held": 0,
+    "raw_reserved": 7203300000,
+    "reported": 12796720,
+    "units": "nanodollars",
+    "unresolved_attempts": 0,
+    "used": 12796720
+  },
+  "provider_attempt_breakdown": {
+    "chat": 6,
+    "embedding": 3
+  },
+  "answer_limit": "Model prose explains the query but does not enumerate products; raw final SQL rows do. UI table presentation needs improvement; do not rewrite saved answer.",
+  "review": "not_run",
+  "temperature": "provider default; upstream alias omitted parameter, not temperature zero",
+  "claims_not_established": [
+    "general accuracy",
+    "ontology/SHACL efficacy",
+    "fresh held-out evaluation",
+    "paired comparison",
+    "reviewed mapping import"
+  ],
+  "failures_retained": true
+}

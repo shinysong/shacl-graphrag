@@ -372,8 +372,6 @@ def _validated_history(draft):
             raise ValueError('Invalid historical target')
         if r['status']=='approved' and (not target or (r['kind']=='policy' and (target=='unsupported' or not r['interpretation'].strip()))):
             raise ValueError('Invalid historical approval')
-        if r['status']=='approved' and r['kind']=='mapping' and target==SOURCE_ONLY and not r['interpretation'].strip():
-            raise ValueError('Invalid historical source-only approval')
         if r['status']=='excluded' and not r['note'].strip():
             raise ValueError('Invalid historical exclusion')
     expected = {'entries':[{k:deepcopy(e[k]) for k in ('id','kind','source','target')} for e in draft['entries']]}
@@ -406,8 +404,6 @@ def change(draft, entry_id, status, target, note='', interpretation='', temporal
         valid = {f'{t}.{k}' for t,spec in specs.items() for k in ['id',*spec]}
         if target not in valid | {'',SOURCE_ONLY}:
             raise ValueError('Unsupported mapping target')
-        if status=='approved' and target==SOURCE_ONLY and not interpretation.strip():
-            raise ValueError('Describe the source column before approving raw-only use')
     elif entry['kind']=='policy':
         if target not in set(policies)|{'','unsupported','context'}:
             raise ValueError('Unsupported policy contract')

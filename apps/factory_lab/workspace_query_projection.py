@@ -184,18 +184,13 @@ def _literal(value, datatype, name, expression, result):
     return Literal(str(integer), datatype=XSD.integer, normalize=False)
 
 
-def build_projection(execution_artifact, *, workspace_id, execution_operation_id,
-                     approved_query_artifact, projection_spec, ontology_bytes):
-    """Return deterministic, JSON-serializable source-backed projection evidence.
+def project_observations(rows, outputs, *, workspace_id, execution_operation_id,
+                         projection_spec, ontology_bytes, execution_artifact):
+    """Shared bounded renderer; caller validates execution authority/provenance.
 
-    References are supplied by the trusted service after immutable-store lookup;
-    this pure function cannot authenticate them. Caller must persist original
-    request/ontology before calling, including on failure. No partial output is
-    returned on unsupported, incomplete or oversized input. No approval is granted.
+    This grants no query approval. Native and reviewed fixed executions have
+    separate validators and manifests, and must not impersonate each other.
     """
-    for value in (workspace_id, execution_operation_id):
-        _require(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value) is not None, 'Invalid saved operation/workspace identifier')
-    outputs = _validate_artifacts(execution_artifact, approved_query_artifact)
     spec = projection_spec
     _keys(spec, 'row_class_iri columns null_policy subject_policy interpretation limitations')
     row_class = _iri(spec['row_class_iri'], local=True)
@@ -218,7 +213,6 @@ def build_projection(execution_artifact, *, workspace_id, execution_operation_id
         seen_predicates.add(predicate)
     ontology = normalize_ontology(ontology_bytes)
     data, semantics, mapping, nulls = [], [], [], []
-    rows = execution_artifact['rows']
     for ordinal, row in enumerate(rows):
         subject = URIRef(f'urn:factory-lab:query-result:{workspace_id}:{execution_operation_id}:row:{ordinal}')
         typed = (subject, RDF.type, row_class)
@@ -243,6 +237,33 @@ def build_projection(execution_artifact, *, workspace_id, execution_operation_id
     _require(triple_count <= MAX_TRIPLES, 'Combined projection exceeds triple limit')
     combined = data_raw + semantic_raw + ontology_raw
     _require(len(combined) <= MAX_COMBINED_BYTES, 'Combined RDF exceeds byte limit')
+    return {'spec': spec, 'data': data, 'semantics': semantics, 'mapping': mapping,
+            'nulls': nulls, 'columns': columns, 'seen_names': seen_names,
+            'ontology': ontology, 'data_raw': data_raw, 'semantic_raw': semantic_raw,
+            'combined': combined, 'triple_count': triple_count}
+
+
+def build_projection(execution_artifact, *, workspace_id, execution_operation_id,
+                     approved_query_artifact, projection_spec, ontology_bytes):
+    """Return deterministic, JSON-serializable source-backed projection evidence.
+
+    References are supplied by the trusted service after immutable-store lookup;
+    this pure function cannot authenticate them. Caller must persist original
+    request/ontology before calling, including on failure. No partial output is
+    returned on unsupported, incomplete or oversized input. No approval is granted.
+    """
+    for value in (workspace_id, execution_operation_id):
+        _require(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value) is not None, 'Invalid saved operation/workspace identifier')
+    outputs = _validate_artifacts(execution_artifact, approved_query_artifact)
+    rows = execution_artifact['rows']
+    rendered = project_observations(rows, outputs, workspace_id=workspace_id,
+        execution_operation_id=execution_operation_id, projection_spec=projection_spec,
+        ontology_bytes=ontology_bytes, execution_artifact=execution_artifact)
+    spec, data, semantics = rendered['spec'], rendered['data'], rendered['semantics']
+    mapping, nulls, columns = rendered['mapping'], rendered['nulls'], rendered['columns']
+    seen_names, ontology = rendered['seen_names'], rendered['ontology']
+    data_raw, semantic_raw = rendered['data_raw'], rendered['semantic_raw']
+    combined, triple_count = rendered['combined'], rendered['triple_count']
     provenance = execution_artifact['provenance']
     manifest = {
         'workspace_id': workspace_id, 'execution_operation_id': execution_operation_id,
