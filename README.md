@@ -9,6 +9,8 @@ CSV·SQLite·정책 문서를 연결하고 필드 의미를 검토한 뒤 질문
 
 SHACL·Python·OWL 검토는 적용할 근거와 규칙을 정해 별도로 수행합니다. 조회 성공이나 SHACL 통과가 답변의 사실성·완전성을 뜻하지 않습니다. 연구 결과는 [연구 동결 기록](docs/releases/research-freeze-001.md)과 [연구 사이트](https://shinysong.github.io/shacl-graphrag/)에 보존합니다.
 
+AWS 연구 서버를 정리할 때는 [서버 종료·백업·자료 이어보기 안내](docs/setup/aws-shutdown.md)를 따릅니다. Paseo가 종료된 뒤에도 GitHub와 맥에서 확인할 수 있습니다.
+
 ## 1단계 · API 키 없이 실행
 
 Python 3.11 이상, Git, [uv](https://docs.astral.sh/uv/)가 필요합니다. 검증 대상은 Linux이며 macOS·Windows의 직접 실행은 별도 검증하지 않았습니다. Windows에서는 WSL2의 Linux 환경을 사용할 수 있습니다.
