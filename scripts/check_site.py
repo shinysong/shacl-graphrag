@@ -75,7 +75,8 @@ def main():
     sidebar = SidebarLinks()
     sidebar.feed((SITE / 'index.html').read_text())
     assert sidebar.links == [
-        BASE + '/', BASE + '/about/', BASE + '/archives/',
+        BASE + '/', BASE + '/experiments/graphrag-scope-paper-20261130/',
+        BASE + '/research/series/', BASE + '/research/evidence/', BASE + '/archives/',
     ], sidebar.links
     for historical in ('setup/recording', 'categories', 'archives',
                        'experiments/records', 'experiments/specification', 'journal'):
@@ -83,7 +84,9 @@ def main():
     home = (SITE / 'index.html').read_text()
     assert 'lab-intro' in home
     assert 'id="post-list"' in home
-    assert 'card-wrapper card' in home
+    assert 'reading-entry' in home
+    assert '논문 초안 읽기' in home
+    assert '기술블로그 처음부터 읽기' in home
     assert '인터랙티브 데모' not in home
     assert (SITE / 'page2/index.html').exists()
     archives = (SITE / 'archives/index.html').read_text()

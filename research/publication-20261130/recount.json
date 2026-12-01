@@ -1,0 +1,100 @@
+{
+  "method": "recount of saved slots, ledger and individual native-AI annotations; no new factual adjudication",
+  "planned_slots": 162,
+  "attempts": 154,
+  "states": {
+    "completed": 145,
+    "output_failure": 9,
+    "dependency_not_run": 8
+  },
+  "by_phase": {
+    "draft": {
+      "completed": 50,
+      "output_failure": 4
+    },
+    "self_review": {
+      "completed": 48,
+      "dependency_not_run": 4,
+      "output_failure": 2
+    },
+    "report": {
+      "completed": 47,
+      "dependency_not_run": 4,
+      "output_failure": 3
+    }
+  },
+  "complete_triples": 47,
+  "reviewers": {
+    "METHODS": {
+      "outputs": 145,
+      "complete_triples_all_subtargets_match": {
+        "draft": 46,
+        "self_review": 46,
+        "report": 47
+      },
+      "all_completed_all_subtargets_match": {
+        "draft": 48,
+        "self_review": 46,
+        "report": 47
+      },
+      "answer_supported_complete_triples": {
+        "draft": {
+          "yes": 45,
+          "no": 1,
+          "ambiguous": 1
+        },
+        "self_review": {
+          "yes": 45,
+          "no": 1,
+          "ambiguous": 1
+        },
+        "report": {
+          "yes": 29,
+          "ambiguous": 18
+        }
+      }
+    },
+    "IMPLEMENTATION": {
+      "outputs": 145,
+      "complete_triples_all_subtargets_match": {
+        "draft": 46,
+        "self_review": 46,
+        "report": 47
+      },
+      "all_completed_all_subtargets_match": {
+        "draft": 48,
+        "self_review": 46,
+        "report": 47
+      },
+      "answer_supported_complete_triples": {
+        "draft": {
+          "yes": 43,
+          "no": 1,
+          "ambiguous": 3
+        },
+        "self_review": {
+          "yes": 43,
+          "no": 1,
+          "ambiguous": 3
+        },
+        "report": {
+          "yes": 29,
+          "ambiguous": 18
+        }
+      }
+    }
+  },
+  "output_level_disagreements": 34,
+  "reported_usd": "5.584621875",
+  "inputs_sha256": {
+    "research/post-answer-review-1/paired-six-model-001/outputs.json": "e81e6916ad6e1f7ea7e597b42d10d8bfa761da583207a345367af820ab4c4a76",
+    "research/post-answer-review-1/paired-six-model-001/ledger.json": "71668cb5f391d6cff48ca0b04a11bcfd90bf6f2b4bdc6b90aa806dcdc8117db8",
+    "research/post-answer-review-1/paired-six-model-001/independent-annotations.json": "c6665a223e4b492e7265dd50a1499086bef34fd83b2e3c734e0d4cbad7c49ca9"
+  },
+  "limits": [
+    "Existing consumed-development cohort and existing AI annotations.",
+    "Target agreement is not whole-answer grounding.",
+    "No new paid calls, truth adjudication, model availability check or human expert evaluation.",
+    "Python-SHACL message parity and request settings are not recomputed by this script."
+  ]
+}

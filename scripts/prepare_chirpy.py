@@ -13,7 +13,9 @@ DOCS = ROOT / 'docs'
 OUTPUT = ROOT / '_workspace/chirpy-source'
 BASEURL = '/shacl-graphrag'
 TABS = {
-    'index.md': ('about', 'fas fa-flask', 1),
+    'experiments/graphrag-scope-paper-20261130.md': ('paper', 'far fa-file-lines', 1),
+    'research/series.md': ('series', 'fas fa-list-ol', 2),
+    'research/evidence.md': ('evidence', 'fas fa-magnifying-glass', 3),
 }
 
 
@@ -63,6 +65,15 @@ def prepare():
     (OUTPUT / '_tabs').mkdir(exist_ok=True)
     manifest = {}
     search = []
+    navigation = json.loads((DOCS / 'research/navigation.json').read_text())
+    entries = navigation['series']
+    assert [e['order'] for e in entries] == list(range(1, len(entries) + 1))
+    assert len({e['source'] for e in entries}) == len(entries)
+    for entry in entries:
+        entry['title'] = (DOCS / entry['source']).read_text().splitlines()[0].removeprefix('# ')
+        entry['url'] = page_url(DOCS / entry['source'])
+    series_by_source = {e['source']: e for e in entries}
+    (OUTPUT / '_data/research.json').write_text(json.dumps(navigation, ensure_ascii=False))
     for source in sorted(DOCS.rglob('*.md')):
         relative = source.relative_to(DOCS).as_posix()
         if relative == 'README.md':
@@ -73,8 +84,38 @@ def prepare():
             raise ValueError(f'Missing title: {relative}')
         title = title_match.group(1)
         body = rewrite_links(text[title_match.end():].lstrip(), source)
+        if relative == navigation['paper']:
+            # Chirpy's generic page layout does not render its post-only TOC.
+            # Kramdown derives a static, keyboard-accessible TOC from this body.
+            body = '**논문 목차**\n\n* 목차\n{:toc}\n\n' + body
+        if relative in {'research/index.md', 'research/series.md'}:
+            body += '\n\n' + '\n\n'.join(
+                f"{e['order']}. [{e['title']}]({BASEURL}{e['url']}) — {e['summary']}" for e in entries)
+        if relative == 'research/index.md':
+            # Chirpy applies its image hook to home too; keep image paths unprefixed.
+            home_body = body
+            (OUTPUT / '_includes/research-home.md').write_text(home_body)
+        if relative in series_by_source:
+            entry = series_by_source[relative]
+            pos = entry['order'] - 1
+            paper = BASEURL + page_url(DOCS / navigation['paper'])
+            links = [f"[전체 시리즈]({BASEURL}/research/series/)",
+                     f"[관련 논문 절]({paper}#{entry['paper_section']})",
+                     f"[실험 기록]({BASEURL}{page_url(DOCS / entry['record'])})",
+                     f"[공통 근거표]({BASEURL}/experiments/publication-evidence-20261130/)"]
+            context = f"**시리즈 {entry['order']} / {len(entries)}** · " + ' · '.join(links)
+            adjacent = []
+            if pos:
+                e = entries[pos - 1]
+                adjacent.append(f"[← 이전: {e['title']}]({BASEURL}{e['url']})")
+            if pos + 1 < len(entries):
+                e = entries[pos + 1]
+                adjacent.append(f"[다음: {e['title']} →]({BASEURL}{e['url']})")
+            body = context + '\n\n' + body + '\n\n---\n\n' + ' · '.join(adjacent) + '\n'
         url = page_url(source)
         metadata = dict(title=title, layout='page', permalink=url, toc=True, render_with_liquid=False)
+        if relative == 'research/evidence.md':
+            metadata['layout'] = 'evidence'
         metadata['mermaid'] = bool(re.search(r'^```mermaid\s*$', body, re.M))
         if bool(re.search(r'\$\$|\$[^$\n]+\$', body)):
             metadata['math'] = True
@@ -82,7 +123,7 @@ def prepare():
         if relative in TABS:
             name, icon, order = TABS[relative]
             dest = OUTPUT / '_tabs' / f'{name}.md'
-            metadata.update(title=name.capitalize(), icon=icon, order=order)
+            metadata.update(icon=icon, order=order, nav_label={'paper': 'Paper', 'series': 'Blog', 'evidence': 'Evidence'}[name])
         elif dated and source.parent.name in {'journal', 'lessons-learned'}:
             clean_title = re.sub(r'^\d{4}-\d{2}-\d{2}[ —–-]+', '', title)
             clean_title = clean_title.replace(' — ', ': ').replace('—', '·')
@@ -90,6 +131,7 @@ def prepare():
             paragraphs = [p for p in body.split('\n\n') if len(p) > 40 and not p.startswith(('#', '|', '-', '```', '<', '상태:'))]
             if paragraphs:
                 raw_desc = paragraphs[0].replace('\n', ' ')
+                raw_desc = re.sub(r'!?\[([^\]]+)\]\([^)]*\)', r'\1', raw_desc)
                 raw_desc = re.sub(r'\*\*([^*]+)\*\*', r'\1', raw_desc)
                 raw_desc = re.sub(r'\*([^*]+)\*', r'\1', raw_desc)
                 raw_desc = re.sub(r'`([^`]+)`', r'\1', raw_desc)
@@ -131,7 +173,13 @@ def prepare():
                             categories=categories,
                             tags=tags,
                             pin=pin,
-                            hidden=is_review)
+                            hidden=False)
+            metadata['archive_group'] = ('기술블로그 시리즈' if relative in series_by_source else
+                                         '개발 기록' if source.parent.name == 'lessons-learned' else
+                                         '논문 리뷰' if is_review else '연구일지')
+            if relative in series_by_source:
+                metadata.update(series_order=series_by_source[relative]['order'], pin=False,
+                                description=series_by_source[relative]['summary'])
         else:
             dest = OUTPUT / 'pages' / relative
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -179,8 +227,8 @@ def prepare():
     (OUTPUT / 'pages' / 'categories.md').write_text('---\n' + yaml.safe_dump(dict(
         title='Categories', layout='categories', permalink='/categories/')) + '---\n')
     (OUTPUT / '_tabs' / 'archives.md').write_text('---\n' + yaml.safe_dump(dict(
-        title='Archives', layout='archives', icon='fas fa-box-archive',
-        order=2, permalink='/archives/')) + '---\n')
+        title='아카이브', layout='archives', icon='fas fa-box-archive',
+        nav_label='Archive', order=4, permalink='/archives/')) + '---\n')
     (OUTPUT / 'tags.html').write_text('---\nlayout: tags\ntitle: Tags\npermalink: /tags/\n---\n')
     search_file = OUTPUT / 'assets/js/data/search.json'
     search_file.parent.mkdir(parents=True, exist_ok=True)

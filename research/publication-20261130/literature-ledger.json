@@ -1,0 +1,114 @@
+{
+  "accessed": "2026-11-30",
+  "review_type": "targeted narrative source search, not systematic review",
+  "queries": [
+    "From Local to Global Graph RAG query focused summarization 2404.16130",
+    "Self RAG learning retrieve generate critique 2310.11511",
+    "CRAG comprehensive RAG benchmark 2406.04744",
+    "NVIDIA auto ontology semantic layer github"
+  ],
+  "sources": [
+    {
+      "id": "L01",
+      "title": "From Local to Global: A GraphRAG Approach to Query-Focused Summarization",
+      "authors": "Darren Edge et al.",
+      "version": "arXiv:2404.16130v2, 2025-02-19",
+      "url": "https://arxiv.org/html/2404.16130v2",
+      "read_scope": "Abstract; section3.1 workflow and subsections3.1.1–3.1.6",
+      "claim": "LLM-derived entity/relationship graph, hierarchical communities and summaries support global query-focused summarization.",
+      "comparison_boundary": "Our fixed business queries and selected-evidence review are not a reproduction of this global summarization evaluation.",
+      "status": "primary preprint version; venue not verified"
+    },
+    {
+      "id": "L02",
+      "title": "Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection",
+      "authors": "Akari Asai et al.",
+      "version": "arXiv:2310.11511v1, 2023-10-17",
+      "url": "https://arxiv.org/html/2310.11511v1",
+      "read_scope": "Section3 overview, Table1, Algorithm1, sections3.1–3.2.1",
+      "claim": "Training teaches retrieval and reflection tokens; inference uses relevance/support/utility signals.",
+      "comparison_boundary": "Our post-answer fixed-policy reports are not trained reflection tokens or a Self-RAG baseline.",
+      "status": "primary preprint version; subsequent venue verification pending"
+    },
+    {
+      "id": "L03",
+      "title": "CRAG - Comprehensive RAG Benchmark",
+      "authors": "Xiao Yang et al.",
+      "version": "NeurIPS2024 Datasets and Benchmarks, DOI10.52202/079017-0335",
+      "url": "https://papers.nips.cc/paper_files/paper/2024/hash/1435d2d0fca85a84d83ddcb754f58c29-Abstract-Datasets_and_Benchmarks_Track.html",
+      "read_scope": "Official proceedings metadata and abstract only",
+      "claim": "Benchmark covers4409question-answer pairs and mock web/KG search APIs across varied question characteristics.",
+      "comparison_boundary": "Our consumed small cohorts do not establish benchmark generality. Do not describe full paper as read.",
+      "status": "proceedings verified; full text pending"
+    },
+    {
+      "id": "L04",
+      "title": "Shapes Constraint Language (SHACL)",
+      "authors": "W3C RDF Data Shapes Working Group",
+      "version": "W3C Recommendation2017-07-20",
+      "url": "https://www.w3.org/TR/2017/REC-shacl-20170720/",
+      "read_scope": "Abstract/status; section3.6.1–3.6.2.6 validation report, conforms, focus node, path, value, source and constraint component (official page lines964–997).",
+      "claim": "Shapes express conditions against RDF data graphs; sh:conforms is true iff validation produces no validation results. Report entries identify focus nodes and constraint components.",
+      "comparison_boundary": "Conformance is relative to submitted data and shapes; empirical no-target handling must be sourced to our implementation.",
+      "status": "official normative document"
+    },
+    {
+      "id": "L05",
+      "title": "PROV-O: The PROV Ontology",
+      "authors": "Timothy Lebo, Satya Sahoo, Deborah McGuinness (editors)",
+      "version": "W3C Recommendation2013-04-30",
+      "url": "https://www.w3.org/TR/prov-o/",
+      "read_scope": "Status/abstract; selected section3.1 starting-point descriptions and term list (official page lines215–236 and723–739), not full ontology.",
+      "claim": "OWL2 vocabulary for representing and exchanging provenance across systems.",
+      "comparison_boundary": "Our stored lineage is not automatically a conforming PROV-O serialization.",
+      "status": "official normative document"
+    },
+    {
+      "id": "L06",
+      "title": "ToolLLM: Facilitating Large Language Models to Master 16000+ Real-world APIs",
+      "authors": "Yujia Qin et al.",
+      "version": "arXiv:2307.16789v2, 2023-10-03",
+      "url": "https://arxiv.org/html/2307.16789v2",
+      "read_scope": "Abstract, introduction and Figure1 caption (primary HTML lines40–72).",
+      "claim": "Neural API retriever recommends tools; model executes multi-round real API calls.",
+      "comparison_boundary": "Tool retrieval and multi-step selection are prior work; our small fixed query comparison does not reproduce its training or benchmark.",
+      "status": "primary preprint version read; later venue not used"
+    },
+    {
+      "id": "L07",
+      "title": "Spider 2.0: Evaluating Language Models on Real-World Enterprise Text-to-SQL Workflows",
+      "authors": "Fangyu Lei et al.",
+      "version": "ICLR2025 official proceedings",
+      "url": "https://proceedings.iclr.cc/paper_files/paper/2025/hash/46c10f6c8ea5aa6f267bcdabcb123f97-Abstract-Conference.html",
+      "read_scope": "Official metadata and abstract only, lines0–10.",
+      "claim": "Enterprise SQL workflows involve metadata, dialect documentation and project context.",
+      "comparison_boundary": "Our two small SQLite executions do not establish enterprise Text2SQL performance; no benchmark percentages transferred.",
+      "status": "official proceedings abstract verified; full text not read"
+    },
+    {
+      "id": "L08",
+      "title": "NVIDIA auto-ontology",
+      "version": "ee42eff638ebd136c1c4fe4ab290785f912bb4bc",
+      "url": "https://raw.githubusercontent.com/NVIDIA/auto-ontology/ee42eff638ebd136c1c4fe4ab290785f912bb4bc/README.md",
+      "read_scope": "README introduction lines0–27, quickstart28–104",
+      "claim": "Pinned upstream self-description and license indication verified. Actual Factory Lab integration is established by local execution records, not README claims.",
+      "comparison_boundary": "Do not transfer upstream benchmark, certificates, broad compatibility or full ontology claims to our bounded runs.",
+      "status": "primary pinned README; not all advertised capabilities tested"
+    },
+    {
+      "id": "L09",
+      "title": "OpenOntologies",
+      "version": "1ed99ac1e20450faf5ad52c824232b054778e5e0",
+      "url": "https://raw.githubusercontent.com/fabio-rovai/open-ontologies/1ed99ac1e20450faf5ad52c824232b054778e5e0/README.md",
+      "read_scope": "README introduction lines0–82",
+      "claim": "Pinned upstream self-description and license indication verified. Actual Factory Lab integration is established by local execution records, not README claims.",
+      "comparison_boundary": "Do not transfer upstream benchmark, certificates, broad compatibility or full ontology claims to our bounded runs.",
+      "status": "primary pinned README; not all advertised capabilities tested"
+    }
+  ],
+  "pending": [
+    "Full-text CRAG and metadata verification",
+    "Correction/retraction checks before manuscript reference freeze",
+    "Full text beyond selected ToolLLM introduction and Spider2.0 abstract not used or claimed read"
+  ]
+}

@@ -145,3 +145,34 @@ body, h1, h2, h3, h4, h5, h6, .site-title, .site-subtitle {
     font-size: 1rem;
   }
 }
+
+/* Research publication navigation: quiet lists, clear hierarchy. */
+.research-home { border-bottom: 0; padding-bottom: 0; }
+.research-home h1 { max-width: 24ch; font-size: clamp(1.7rem, 3vw, 2.4rem); }
+.research-home ol { padding-left: 1.6rem; }
+.research-home ol li { padding: .8rem 0; border-bottom: 1px solid var(--main-border-color); }
+.research-home img { width: 100%; height: auto; background: white; }
+.reading-entry { padding: 1.25rem 0; border-top: 1px solid var(--main-border-color); }
+.reading-entry h3 { font-size: 1.12rem; line-height: 1.6; margin: .3rem 0; }
+.reading-entry p { line-height: 1.7; margin-bottom: .3rem; }
+.entry-meta { font-size: .82rem; color: var(--text-muted-color); }
+.research-links { margin: 2rem 0; padding-top: 1rem; border-top: 1px solid var(--main-border-color); line-height: 2; }
+.research-archives ul { list-style: none; padding: 0; }
+#archives.research-archives li { padding: .65rem 0; line-height: 1.7; }
+#archives.research-archives li::before { display: none; }
+.research-archives time { display: inline-block; margin-right: .6rem; color: var(--text-muted-color); font-size: .85rem; }
+a:focus-visible, button:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+.reading-entry a, .research-home a, .research-links a { text-decoration: underline; text-underline-offset: .2em; }
+.recent-pages { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1.5rem 0; }
+.recent-pages a, .recent-pages span { padding: .4rem .7rem; border: 1px solid var(--main-border-color); }
+.recent-pages [aria-current] { font-weight: 700; border-color: currentColor; }
+/* Chirpy's home preview crop is for thumbnails, not architecture figures. */
+.research-home .preview-img { aspect-ratio: auto !important; max-height: none !important; height: auto !important; border-radius: 0; }
+.research-home .preview-img img { width: 100%; height: auto !important; max-height: none !important; object-fit: contain; }
+#archives.research-archives li a { white-space: normal; overflow: visible; text-overflow: clip; }
+#archives.research-archives li { white-space: normal; height: auto; overflow: visible; }
+.evidence-overview .table-wrapper { overflow-x: auto; }
+.evidence-overview table { min-width: 46rem; }
+.table-scroll-hint { font-size: .88rem; color: var(--text-muted-color); }
+@media (min-width: 992px) { .table-scroll-hint { display: none; } }
+.evidence-overview .table-wrapper:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }

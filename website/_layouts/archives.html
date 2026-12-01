@@ -2,38 +2,26 @@
 layout: page
 ---
 
-{% include lang.html %}
-
-{% assign df_strftime_m = site.data.locales[lang].df.archives.strftime | default: '/ %m' %}
-{% assign df_dayjs_m = site.data.locales[lang].df.archives.dayjs | default: '/ MM' %}
-
-<nav class="d-flex flex-wrap gap-2 mb-4" aria-label="기록 모음">
-  <a class="btn btn-outline-primary btn-sm" href="{{ '/journal/' | relative_url }}">연구 일지 전체</a>
-  <a class="btn btn-outline-primary btn-sm" href="{{ '/experiments/records/' | relative_url }}">실행 기록</a>
+<p>시리즈와 기존 연구·개발 기록을 종류별로 모았습니다. 분류가 없는 글도 기타 기록에 남깁니다.</p>
+<nav class="archive-index" aria-label="아카이브 분류">
+  <a href="#series">기술블로그 시리즈</a> · <a href="#reviews">논문 리뷰</a> ·
+  <a href="#journal">연구일지</a> · <a href="#engineering">개발 기록</a> · <a href="#other">기타 기록</a>
 </nav>
-
-<div id="archives" class="pl-xl-3">
-  {% for post in site.posts %}
-    {% assign cur_year = post.date | date: '%Y' %}
-
-    {% if cur_year != last_year %}
-      {% unless forloop.first %}</ul>{% endunless %}
-
-      <time class="year lead d-block">{{ cur_year }}</time>
-      {{ '<ul class="list-unstyled">' }}
-
-      {% assign last_year = cur_year %}
-    {% endif %}
-
-    <li>
-      {% assign ts = post.date | date: '%s' %}
-      <span class="date day" data-ts="{{ ts }}" data-df="DD">{{ post.date | date: '%d' }}</span>
-      <span class="date month small text-muted ms-1" data-ts="{{ ts }}" data-df="{{ df_dayjs_m }}">
-        {{ post.date | date: df_strftime_m }}
-      </span>
-      <a href="{{ post.url | relative_url }}">{{ post.title }}</a>
-    </li>
-
-    {% if forloop.last %}</ul>{% endif %}
-  {% endfor %}
+<div id="archives" class="research-archives">
+{% assign groups = '기술블로그 시리즈,논문 리뷰,연구일지,개발 기록,기타 기록' | split: ',' %}
+{% assign ids = 'series,reviews,journal,engineering,other' | split: ',' %}
+{% for group in groups %}
+<section aria-labelledby="{{ ids[forloop.index0] }}">
+<h2 id="{{ ids[forloop.index0] }}">{{ group }}</h2>
+<ul>
+{% assign group_posts = site.posts %}
+{% if group == '기술블로그 시리즈' %}{% assign group_posts = site.posts | where_exp: 'post', 'post.series_order != nil' | sort: 'series_order' %}{% endif %}
+{% for post in group_posts %}
+  {% assign kind = post.archive_group | default: '기타 기록' %}
+  {% if kind == group %}<li><time datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: '%Y.%m.%d' }}</time> <a href="{{ post.url | relative_url }}">{{ post.title }}</a></li>{% endif %}
+{% endfor %}
+</ul>
+</section>
+{% endfor %}
 </div>
+<p><a href="{{ '/journal/' | relative_url }}">기존 연구일지 색인</a> · <a href="{{ '/experiments/records/' | relative_url }}">실험 기록 색인</a></p>

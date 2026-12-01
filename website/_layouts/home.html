@@ -2,150 +2,41 @@
 layout: default
 ---
 
-{% include lang.html %}
-
-{% assign all_pinned = site.posts | where: 'pin', 'true' %}
-{% assign all_normal = site.posts | where_exp: 'item', 'item.pin != true and item.hidden != true' %}
-
-{% assign posts = '' | split: '' %}
-
-<!-- Get pinned posts on current page -->
-
-{% assign visible_start = paginator.page | minus: 1 | times: paginator.per_page %}
-{% assign visible_end = visible_start | plus: paginator.per_page %}
-
-{% if all_pinned.size > visible_start %}
-  {% if all_pinned.size > visible_end %}
-    {% assign pinned_size = paginator.per_page %}
-  {% else %}
-    {% assign pinned_size = all_pinned.size | minus: visible_start %}
-  {% endif %}
-
-  {% for i in (visible_start..all_pinned.size) limit: pinned_size %}
-    {% assign posts = posts | push: all_pinned[i] %}
-  {% endfor %}
-{% else %}
-  {% assign pinned_size = 0 %}
-{% endif %}
-
-<!-- Get normal posts on current page -->
-
-{% assign normal_size = paginator.posts | size | minus: pinned_size %}
-
-{% if normal_size > 0 %}
-  {% if pinned_size > 0 %}
-    {% assign normal_start = 0 %}
-  {% else %}
-    {% assign normal_start = visible_start | minus: all_pinned.size %}
-  {% endif %}
-
-  {% assign normal_end = normal_start | plus: normal_size | minus: 1 %}
-
-  {% for i in (normal_start..normal_end) %}
-    {% assign posts = posts | push: all_normal[i] %}
-  {% endfor %}
-{% endif %}
-
-<section class="lab-intro" aria-labelledby="lab-title">
-  <span class="lab-eyebrow">SHACL · GRAPHRAG · EVIDENCE VERIFICATION</span>
-  <h1 id="lab-title">SHACL-GraphRAG 연구 노트</h1>
-  <p>제조 사례를 중심으로 그래프 조회, LLM 답변, Python·SHACL 사후 검토를 비교합니다. 근거를 찾는 단계와 최종 답변에서 남는 오류를 함께 기록합니다.</p>
-  <p>제품과 설비의 관계가 바뀌었을 때 LLM은 새 근거를 찾아 적용 범위를 정확히 설명할까? 검사 보고서는 이미 쓴 답에서 무엇을 더 발견할까?</p>
-  <div class="lab-badges">
-    <span class="lab-status">제조 사례 중심 · GLEIF·YAGO 파일럿</span>
-    <span class="lab-status">Neo4j · RDFLib · Neptune의 제한된 비교</span>
-    <span class="lab-status">여섯 모델 사후 검토 개발 실험</span>
-  </div>
+{% if paginator.page == 1 %}
+<section class="research-home content lab-intro" aria-label="연구 소개">
+  <p class="lab-eyebrow">FACTORY LAB · RESEARCH NOTES</p>
+  <h1>GraphRAG의 답변과 검토 범위를 추적하는 연구</h1>
+  {% capture introduction %}{% include research-home.md %}{% endcapture %}
+  {{ introduction | markdownify }}
 </section>
-<div id="post-list" class="flex-grow-1 px-xl-1">
-  {% for post in posts %}
-    <article class="card-wrapper card">
-      <a href="{{ post.url | relative_url }}" class="post-preview row g-0 flex-md-row-reverse">
-        {% assign card_body_col = '12' %}
-
-        {% if post.image %}
-          {% assign src = post.image.path | default: post.image %}
-
-          {% if post.media_subpath %}
-            {% unless src contains '://' %}
-              {% assign src = post.media_subpath
-                | append: '/'
-                | append: src
-                | replace: '///', '/'
-                | replace: '//', '/'
-              %}
-            {% endunless %}
-          {% endif %}
-
-          {% if post.image.lqip %}
-            {% assign lqip = post.image.lqip %}
-
-            {% if post.media_subpath %}
-              {% unless lqip contains 'data:' %}
-                {% assign lqip = post.media_subpath
-                  | append: '/'
-                  | append: lqip
-                  | replace: '///', '/'
-                  | replace: '//', '/'
-                %}
-              {% endunless %}
-            {% endif %}
-
-            {% assign lqip_attr = 'lqip="' | append: lqip | append: '"' %}
-          {% endif %}
-
-          {% assign alt = post.image.alt | xml_escape | default: 'Preview Image' %}
-
-          <div class="col-md-5">
-            <img src="{{ src }}" alt="{{ alt }}" {{ lqip_attr }}>
-          </div>
-
-          {% assign card_body_col = '7' %}
-        {% endif %}
-
-        <div class="col-md-{{ card_body_col }}">
-          <div class="card-body d-flex flex-column">
-            <h1 class="card-title my-2 mt-md-0">{{ post.title }}</h1>
-
-            <div class="card-text content mt-0 mb-3">
-              <p>{% include post-summary.html %}</p>
-            </div>
-
-            <div class="post-meta flex-grow-1 d-flex align-items-end">
-              <div class="me-auto">
-                <!-- posted date -->
-                <i class="far fa-calendar fa-fw me-1"></i>
-                {% include datetime.html date=post.date lang=lang %}
-
-                <!-- categories -->
-                {% if post.categories.size > 0 %}
-                  <i class="far fa-folder-open fa-fw me-1"></i>
-                  <span class="categories">
-                    {% for category in post.categories %}
-                      {{ category }}
-                      {%- unless forloop.last -%},{%- endunless -%}
-                    {% endfor %}
-                  </span>
-                {% endif %}
-              </div>
-
-              {% if post.pin %}
-                <div class="pin ms-1">
-                  <i class="fas fa-thumbtack fa-fw"></i>
-                  <span>{{ site.data.locales[lang].post.pin_prompt }}</span>
-                </div>
-              {% endif %}
-            </div>
-            <!-- .post-meta -->
-          </div>
-          <!-- .card-body -->
-        </div>
-      </a>
-    </article>
-  {% endfor %}
-</div>
-<!-- #post-list -->
-
-{% if paginator.total_pages > 1 %}
-  {% include post-paginator.html %}
 {% endif %}
+<section aria-labelledby="recent-title">
+  <h2 id="recent-title">최근 글</h2>
+  <p>시리즈 밖의 연구일지, 논문 리뷰와 개발 기록입니다. <a href="{{ '/archives/' | relative_url }}">아카이브 전체 보기</a></p>
+  <div id="post-list" class="reading-list">
+    {% assign recent = site.posts | where_exp: 'post', 'post.series_order == nil' %}
+    {% assign offset = paginator.page | minus: 1 | times: site.paginate %}
+    {% for post in recent limit: site.paginate offset: offset %}
+      {% unless post.series_order %}
+      <article class="reading-entry">
+        <p class="entry-meta"><time datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: '%Y.%m.%d' }}</time> · {{ post.archive_group | default: '기타 기록' }}</p>
+        <h3><a href="{{ post.url | relative_url }}">{{ post.title }}</a></h3>
+        <p>{{ post.description | strip_html | truncate: 160 }}</p>
+      </article>
+      {% endunless %}
+    {% endfor %}
+  </div>
+  {% assign pages = recent.size | minus: 1 | divided_by: site.paginate | plus: 1 %}
+  <nav class="recent-pages" aria-label="최근 글 페이지">
+  {% for n in (1..pages) %}
+    {% if n == paginator.page %}<span aria-current="page">{{ n }}</span>
+    {% elsif n == 1 %}<a href="{{ '/' | relative_url }}">{{ n }}</a>
+    {% else %}<a href="{{ '/page' | append: n | append: '/' | relative_url }}">{{ n }}</a>{% endif %}
+  {% endfor %}
+  </nav>
+</section>
+<footer class="research-links">
+  <a href="https://github.com/shinysong/shacl-graphrag">GitHub 저장소</a> ·
+  <a href="{{ '/setup/demo-quickstart/' | relative_url }}">설치·실행 안내</a> ·
+  <a href="{{ '/about/' | relative_url }}">기존 연구 소개</a>
+</footer>

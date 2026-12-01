@@ -1,5 +1,15 @@
 # 연구 일지
 
+- [GraphRAG 연구의 아키텍처와 논문·블로그 구성](2026-11-30-research-publication-map.md)
+- [GraphRAG에 검토기를 붙이며 확인한 것들 · 시리즈 1편 초안](2026-11-30-graphrag-series-01.md)
+- [열의 설명을 승인하는 일과 질문에 답하는 일 · 시리즈 2편 초안](2026-11-30-graphrag-series-02.md)
+- [관계를 따라가도 출발점을 못 찾으면 답할 수 없다 · 시리즈 3편 초안](2026-11-30-graphrag-series-03.md)
+- [답변 뒤에 검토 보고서를 붙이면 무엇이 달라지는가 · 시리즈 4편 초안](2026-11-30-graphrag-series-04.md)
+- [서로 다른 그래프 DB에서 같은 의미를 유지하기 · 시리즈 5편 초안](2026-11-30-graphrag-series-05.md)
+- [복합 질문을 재사용 가능한 조회로 구성하기 · 시리즈 6편 초안](2026-11-30-graphrag-series-06.md)
+- [실행 기록을 사용자가 이해할 수 있는 작업 공간으로 만들기 · 시리즈 7편 초안](2026-11-30-graphrag-series-07.md)
+- [논문·블로그 공통 근거 목록 · 작성 중](../experiments/publication-evidence-20261130.md)
+
 - [2026-11-25 auto-ontology의 조회 경로와 SHACL 검토 계층](2026-11-25-auto-ontology-shacl-architecture.md)
 
 - [2026-11-11 복합 질문의 실제 답변 검토](2026-11-11-compound-answer-review.md)

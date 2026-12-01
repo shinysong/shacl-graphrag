@@ -1,0 +1,15 @@
+# Research site information architecture review
+
+Scope: local GitHub Pages refactor, no new experiments or publication. Existing manuscripts are independently reviewed; do not rereview all unchanged claims. Inspect new docs/research/index.md,series.md,evidence.md,navigation.json; scripts/prepare_chirpy.py,check_site.py; website/_layouts/home.html,archives.html,evidence.html; website/_includes/sidebar.html; website/assets/css/jekyll-theme-chirpy.scss; website/_data/locales/ko-KR.yml, _plugins/recent_pagination.rb and README.md.
+
+User requires paper+7series as primary content; menus home,paper,series,evidence,archives. Preserve all historical URLs/docs and latest posts. Avoid implying SHACL general efficacy or peer-reviewed publication. Canonical docs retained; navigation metadata is explicit. Existing paper/article bodies untouched. Main goal forbids paid APIs,new experiments,cloud/DB/apps changes,commit,push,queue.
+
+Methods reviewer: check home/evidence summaries against docs/experiments/publication-evidence-20261130.md and full paper; preserve47triples46/46/47 versus29/18wholegrounding, denominators and uncertainty. Check reader-facing roles, no pooled performance. Implementation reviewer: navigation/source preservation, recent pagination, archive completeness, link/anchor generation, image paths and table rendering. Existing source title and article URLs preserved. Related paper anchors verified by local structure check, not merely string match.
+
+Local evidence under _workspace/site-refactor-20261201/: before-manifest.json,url-preservation.json,structure.json,build-third.log and build-table-fix.log,browser.log/browser-table-fix.log,browser.json; screenshots before/after. Older failed builds retained; newest checks supersede only when terminal success. UX review ux-review.md identified cropped diagram/mobiletable/titletruncation, fixes in currentsource, rereview pending. Humanize _workspace/2026-12-01-001-8346/gates.json reports0.2%change/gateOK, facts unchanged.
+
+Read own packet only, not other review outputs. Do not edit source or inspect secrets/private QA/gold. Write only own result. Report actual limitations; local builds and browsing do not establish research efficacy. Registered check research-ops-tests concerns review recorder only.
+
+Continuation: NVIDIA summary now distinguishes first actual-query episode from later approved-description retrieval context. Pagination pre_render hook excludes generated overflow pages only; verify actual sitemap and preserved posts. Previous review jobs precede these changes and require fresh review. Latest completed build is build-precision.log; expanded browser run and pagination build must be checked for terminal state, not assumed passed.
+
+Final reading journey found generic Chirpy page lacked a rendered TOC despite toc metadata. prepare_chirpy now prepends Kramdown static TOC to generated paper only; canonical manuscript unchanged. Fresh closing review must inspect this change, actual #markdown-toc anchors and post-change build/browser evidence. Earlier journey.log failure retained.

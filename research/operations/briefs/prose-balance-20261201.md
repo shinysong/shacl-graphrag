@@ -1,0 +1,7 @@
+# Research prose balance review
+
+Scope: reduce repeated defensive disclaimers in paper, seven blogs and research home, preserving research claims and boundaries. No experiments/code changes/publish. Compare current docs to private before snapshots under _workspace/prose-balance-20261201/before/ with same relative paths; file list scope.json. User dislikes repeated RDF-superiority disclaimers and negative framing. Edits lead with measured results and implementation mechanisms; retain study limitations in method/result/limitations sections, all numbers/failures/unrun denominators, AI evaluator context and same-policy Python boundary. Common evidence table remains unchanged.
+
+Methods: inspect semantic scope and any newly overstated claim, especially home thirdbullet, paper abstract/conclusion and messages versus final answer. Implementation: inspect links/anchors/figures/code/numeric integrity relative before snapshots. No source edits. Own request/output only; no other reviewer outputs,secrets or rawQA. Record any material lost boundary as blocker, not mere exact wording preservation. Local builders verify rendering, not efficacy.
+
+Final Korean polish adopted after first reviews: reduced unnecessary commas and three long modifiers in already-edited paragraphs; no numbers/links changed. Review final current files versus original before snapshots. Humanize run002-56ab, gates saved; inspect rather than assuming all gates passed.

@@ -1,0 +1,24 @@
+{
+  "kind": "read-only selected source audit, not execution or full security review",
+  "date": "2026-11-30",
+  "entries": [
+    {
+      "path": "apps/factory_lab/auto_ontology_question_worker.py",
+      "sha256": "eed7bbe4d76677435a4b3c98a5c230640eaf92e02187960e61c626149f31fd6d",
+      "read_lines": "16,99,175–200",
+      "observation": "Official create_steps/run_steps, observed connector SQL trace and final result binding; readonly SQLite connection."
+    },
+    {
+      "path": "apps/factory_lab/auto_ontology_bridge.py",
+      "sha256": "a3e6a6e208352a5ae47306269f6eebd42804ab113878a20173f9199470f1b1dc",
+      "read_lines": "430–465",
+      "observation": "Separate catalog/semantic/reviewed modes; reviewed import_model(replace=False,embed=True) and embedding flush checks."
+    },
+    {
+      "path": "apps/factory_lab/native_question_reasoning.py",
+      "sha256": "3eae96ddaaba160d2a08e7dda439f432a44d2612e54eedebc46547ac724e9ef4",
+      "read_lines": "20–90",
+      "observation": "Advisory selected result reasoning; original answer unchanged, no new model calls; businessPythonSHACLnotassessed, certificate defaultnotrun; declared boundedRDFSaxioms evenowlrlprofile."
+    }
+  ]
+}
