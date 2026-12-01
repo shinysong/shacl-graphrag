@@ -85,6 +85,8 @@ For session continuity, read local `MEMORY.md` if present. For cross-agent baton
 
 ## Documentation headings and tone
 
+- For external paper-review blog posts, read [the reusable paper-review prompt](research/literature/paper-review-prompt.md). It records the user's chapter-level depth, original figures/tables plus editable explanatory diagrams, source attribution and standalone-review preferences. Publication still follows the current authorization and workflow.
+
 - Use reader-facing stage names "사전 점검" and "1단계" through "4단계" instead of E0–E4. Preserve existing run IDs, fixture paths, archived results and machine-readable experiment identifiers. R0/G0/G1/G2 identify comparison conditions, not stages.
 
 - User preference: use concise, specific noun phrases for section headings in research introductions, journals, protocols, and explanatory documentation. Avoid repetitive question-style headings such as "What do we compare?" or "Why did we do this?", which the user finds formulaic and AI-like.
